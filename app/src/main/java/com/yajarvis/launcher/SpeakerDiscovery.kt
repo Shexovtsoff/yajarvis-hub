@@ -231,8 +231,7 @@ class SpeakerDiscovery(
         store.saveSpeakers(list)
         onUpdate(list, scanJob?.isActive == true, null)
         scope.launch(Dispatchers.IO) {
-            val pwd = store.loadPanelPassword()
-            val houseName = SpeakerApi.fetchHouseName(merged.baseUrl, pwd) ?: return@launch
+            val houseName = SpeakerApi.fetchHouseName(merged.baseUrl) ?: return@launch
             store.setCachedHouseName(merged.id, houseName)
             found.computeIfPresent(merged.id) { _, cur -> cur.copy(houseName = houseName) }
             val updated = sortedList()
@@ -242,9 +241,8 @@ class SpeakerDiscovery(
     }
 
     private fun enrichHouseNames() {
-        val pwd = store.loadPanelPassword()
         for (item in found.values.toList()) {
-            val houseName = SpeakerApi.fetchHouseName(item.baseUrl, pwd) ?: continue
+            val houseName = SpeakerApi.fetchHouseName(item.baseUrl) ?: continue
             store.setCachedHouseName(item.id, houseName)
             found.computeIfPresent(item.id) { _, cur -> cur.copy(houseName = houseName) }
         }

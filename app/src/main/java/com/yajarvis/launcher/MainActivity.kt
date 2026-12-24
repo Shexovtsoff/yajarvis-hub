@@ -125,13 +125,11 @@ class MainActivity : AppCompatActivity() {
     private fun showSettingsDialog() {
         val db = DialogSettingsBinding.inflate(layoutInflater)
         db.swSubnetScan.isChecked = store.subnetScanEnabled
-        db.etPassword.setText(store.loadPanelPassword())
         MaterialAlertDialogBuilder(this)
             .setTitle("Настройки")
             .setView(db.root)
             .setPositiveButton("Сохранить") { _, _ ->
                 store.subnetScanEnabled = db.swSubnetScan.isChecked
-                store.savePanelPassword(db.etPassword.text?.toString().orEmpty())
                 startDiscovery()
             }
             .setNegativeButton("Отмена", null)

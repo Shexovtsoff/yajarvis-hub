@@ -84,8 +84,7 @@ class SpeakerWebActivity : AppCompatActivity() {
     private fun syncHouseName() {
         if (speakerId.isBlank() || baseUrl.isBlank()) return
         scope.launch(Dispatchers.IO) {
-            val pwd = store.loadPanelPassword()
-            val name = SpeakerApi.fetchHouseName(baseUrl, pwd) ?: return@launch
+            val name = SpeakerApi.fetchHouseName(baseUrl) ?: return@launch
             store.setCachedHouseName(speakerId, name)
             runOnUiThread {
                 if (store.getAlias(speakerId).isBlank()) {
