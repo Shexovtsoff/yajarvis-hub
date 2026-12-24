@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YaJarvis</string>
+    <string name="app_name">YaJarvis Hub</string>
     <string name="settings">Настройки</string>
     <string name="refresh">Обновить</string>
     <string name="searching">Ищу колонки YaJarvis в сети…</string>

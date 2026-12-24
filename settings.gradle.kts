@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "YaJarvisLauncher"
+rootProject.name = "yajarvis-hub"
 include(":app")
