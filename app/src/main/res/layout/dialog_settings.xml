@@ -1,80 +1,153 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingHorizontal="20dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="8dp">
-
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/swSubnetScan"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Доп. сканирование подсети (:8080)"
-        android:textColor="@color/yj_fg"
-        android:textSize="14.5sp" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="Помогает найти колонки, если роутер режет mDNS."
-        android:textColor="@color/yj_fg3"
-        android:textSize="12sp" />
+    android:layout_height="wrap_content">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="8dp">
 
-        <TextView
-            android:layout_width="0dp"
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swSubnetScan"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Частота опроса статуса"
+            android:text="Доп. сканирование подсети (:8080)"
             android:textColor="@color/yj_fg"
             android:textSize="14.5sp" />
 
         <TextView
-            android:id="@+id/tvPollValue"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="5 с"
-            android:textColor="@color/yj_acc_ink"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="2dp"
+            android:text="Помогает найти колонки, если роутер режет mDNS."
+            android:textColor="@color/yj_fg3"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Частота опроса статуса"
+                android:textColor="@color/yj_fg"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:id="@+id/tvPollValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="5 с"
+                android:textColor="@color/yj_acc_ink"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderPoll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="1"
+            android:value="5"
+            android:valueFrom="0"
+            android:valueTo="60"
+            app:haloColor="@color/yj_acc_soft"
+            app:thumbColor="@color/yj_acc"
+            app:trackColorActive="@color/yj_acc"
+            app:trackColorInactive="@color/yj_line2" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="0 — выключено. Проверяет только сохранённые колонки (пока приложение открыто)."
+            android:textColor="@color/yj_fg3"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="14dp"
+            android:background="@color/yj_line" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swNotifyCore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Уведомления об обновлениях ядра"
+            android:textColor="@color/yj_fg"
+            android:textSize="14.5sp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swNotifyPlugins"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Уведомления об обновлениях плагинов"
+            android:textColor="@color/yj_fg"
+            android:textSize="14.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Фоновая проверка обновлений на колонке"
+                android:textColor="@color/yj_fg"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvBgUpdateValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="30 мин"
+                android:textColor="@color/yj_acc_ink"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderBgUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="15"
+            android:value="30"
+            android:valueFrom="15"
+            android:valueTo="180"
+            app:haloColor="@color/yj_acc_soft"
+            app:thumbColor="@color/yj_acc"
+            app:trackColorActive="@color/yj_acc"
+            app:trackColorInactive="@color/yj_line2" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Работает через WorkManager (даже при закрытом приложении)."
+            android:textColor="@color/yj_fg3"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Имя из «Колонки дома» и список доступных обновлений подтягиваются после входа в веб-панель каждой колонки (через cookies сессии)."
+            android:textColor="@color/yj_fg2"
+            android:textSize="12.5sp" />
+
     </LinearLayout>
-
-    <com.google.android.material.slider.Slider
-        android:id="@+id/sliderPoll"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:stepSize="1"
-        android:value="5"
-        android:valueFrom="0"
-        android:valueTo="60"
-        app:haloColor="@color/yj_acc_soft"
-        app:thumbColor="@color/yj_acc"
-        app:trackColorActive="@color/yj_acc"
-        app:trackColorInactive="@color/yj_line2" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="0 — выключено. Проверяет только сохранённые колонки (пока приложение открыто)."
-        android:textColor="@color/yj_fg3"
-        android:textSize="12sp" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:text="Имя из «Колонки дома» подтягивается автоматически после входа в веб-панель каждой колонки (через cookies сессии)."
-        android:textColor="@color/yj_fg2"
-        android:textSize="12.5sp" />
-
-</LinearLayout>
+</ScrollView>

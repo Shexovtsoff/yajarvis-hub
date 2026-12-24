@@ -1,17 +1,22 @@
 package com.yajarvis.launcher
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.animation.Animation
 import android.view.animation.RotateAnimation
 import android.widget.EditText
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.yajarvis.launcher.databinding.ActivityMainBinding
@@ -35,6 +40,10 @@ class MainActivity : AppCompatActivity() {
     private var subnets: List<LocalSubnet> = emptyList()
     private var selectedSubnet: LocalSubnet? = null
     private var pollJob: Job? = null
+
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled cleanly on next notification attempt. */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +77,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        UpdateNotifier.ensureChannel(this)
+        requestNotificationPermissionIfNeeded()
+        syncUpdateWorker()
+
         refreshSubnets()
         val saved = discovery.currentItems()
         if (saved.isNotEmpty()) {
@@ -79,7 +92,7 @@ class MainActivity : AppCompatActivity() {
             startDiscovery()
         } else {
             // Do not auto-scan on subsequent launches so deleted speakers stay removed.
-            discovery.checkSavedStatus()
+            discovery.checkSavedStatus(silent = false, checkUpdates = true)
         }
     }
 
@@ -162,12 +175,21 @@ class MainActivity : AppCompatActivity() {
     private fun showSettingsDialog() {
         val db = DialogSettingsBinding.inflate(layoutInflater)
         db.swSubnetScan.isChecked = store.subnetScanEnabled
+        db.swNotifyCore.isChecked = store.notifyCoreUpdates
+        db.swNotifyPlugins.isChecked = store.notifyPluginUpdates
         val formatPoll: (Int) -> String = { sec -> if (sec <= 0) "Выкл." else "$sec с" }
         val initPoll = store.pollIntervalSec
         db.sliderPoll.value = initPoll.toFloat()
         db.tvPollValue.text = formatPoll(initPoll)
         db.sliderPoll.addOnChangeListener { _, value, _ ->
             db.tvPollValue.text = formatPoll(value.toInt())
+        }
+        val formatBg: (Int) -> String = { min -> if (min % 60 == 0) "${min / 60} ч" else "$min мин" }
+        val initBg = ((store.bgUpdateIntervalMin + 7) / 15 * 15).coerceIn(15, 180)
+        db.sliderBgUpdate.value = initBg.toFloat()
+        db.tvBgUpdateValue.text = formatBg(initBg)
+        db.sliderBgUpdate.addOnChangeListener { _, value, _ ->
+            db.tvBgUpdateValue.text = formatBg(value.toInt())
         }
         MaterialAlertDialogBuilder(this)
             .setTitle("Настройки")
@@ -176,11 +198,33 @@ class MainActivity : AppCompatActivity() {
                 val scanChanged = store.subnetScanEnabled != db.swSubnetScan.isChecked
                 store.subnetScanEnabled = db.swSubnetScan.isChecked
                 store.pollIntervalSec = db.sliderPoll.value.toInt()
+                store.notifyCoreUpdates = db.swNotifyCore.isChecked
+                store.notifyPluginUpdates = db.swNotifyPlugins.isChecked
+                store.bgUpdateIntervalMin = db.sliderBgUpdate.value.toInt()
+                requestNotificationPermissionIfNeeded()
+                syncUpdateWorker()
                 startStatusPolling()
                 if (scanChanged) startDiscovery()
             }
             .setNegativeButton("Отмена", null)
             .show()
+    }
+
+    private fun syncUpdateWorker() {
+        UpdateCheckWorker.schedule(
+            this,
+            store.notifyCoreUpdates || store.notifyPluginUpdates,
+            store.bgUpdateIntervalMin,
+        )
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            (store.notifyCoreUpdates || store.notifyPluginUpdates) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private fun openSpeaker(item: SpeakerItem) {

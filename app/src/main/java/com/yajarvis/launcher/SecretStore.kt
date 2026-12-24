@@ -15,10 +15,23 @@ class SecretStore(context: Context) {
         get() = prefs.getBoolean(KEY_HAS_SCANNED_ONCE, false)
         set(value) = prefs.edit().putBoolean(KEY_HAS_SCANNED_ONCE, value).apply()
 
-    /** Status polling interval in seconds (0 = disabled, default = 5s). */
+    /** Status polling interval in seconds while app is open (0 = disabled, default = 5s). */
     var pollIntervalSec: Int
         get() = prefs.getInt(KEY_POLL_INTERVAL_SEC, 5).coerceIn(0, 60)
         set(value) = prefs.edit().putInt(KEY_POLL_INTERVAL_SEC, value.coerceIn(0, 60)).apply()
+
+    var notifyCoreUpdates: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_CORE, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFY_CORE, value).apply()
+
+    var notifyPluginUpdates: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_PLUGINS, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFY_PLUGINS, value).apply()
+
+    /** Background WorkManager update check interval in minutes (WorkManager min = 15, default = 30). */
+    var bgUpdateIntervalMin: Int
+        get() = prefs.getInt(KEY_BG_UPDATE_MIN, 30).coerceIn(15, 180)
+        set(value) = prefs.edit().putInt(KEY_BG_UPDATE_MIN, value.coerceIn(15, 180)).apply()
 
     fun getAlias(ipPort: String): String = prefs.getString("alias_$ipPort", "").orEmpty()
 
@@ -35,6 +48,16 @@ class SecretStore(context: Context) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         prefs.edit().putString("house_$ipPort", clean).apply()
+    }
+
+    fun getLastNotified(kind: String, speakerId: String): String =
+        prefs.getString("notified_${kind}_$speakerId", "").orEmpty()
+
+    fun setLastNotified(kind: String, speakerId: String, signature: String) {
+        val ed = prefs.edit()
+        if (signature.isEmpty()) ed.remove("notified_${kind}_$speakerId")
+        else ed.putString("notified_${kind}_$speakerId", signature)
+        ed.apply()
     }
 
     fun loadSavedSpeakers(): List<SpeakerItem> {
@@ -58,6 +81,8 @@ class SecretStore(context: Context) {
                     houseName = getCachedHouseName(id).ifBlank { o.optString("houseName", "") },
                     alias = getAlias(id),
                     online = false,
+                    coreUpdateVersion = o.optString("coreUpdateVersion", ""),
+                    pluginUpdateCount = o.optInt("pluginUpdateCount", 0),
                 )
             }
         }.getOrDefault(emptyList())
@@ -76,6 +101,8 @@ class SecretStore(context: Context) {
                     .put("model", it.model)
                     .put("version", it.version)
                     .put("houseName", it.houseName)
+                    .put("coreUpdateVersion", it.coreUpdateVersion)
+                    .put("pluginUpdateCount", it.pluginUpdateCount)
             )
         }
         prefs.edit().putString(KEY_SAVED_SPEAKERS, arr.toString()).apply()
@@ -84,13 +111,21 @@ class SecretStore(context: Context) {
     fun removeSpeaker(id: String) {
         val remaining = loadSavedSpeakers().filterNot { it.id == id }
         saveSpeakers(remaining)
-        prefs.edit().remove("alias_$id").remove("house_$id").apply()
+        prefs.edit()
+            .remove("alias_$id")
+            .remove("house_$id")
+            .remove("notified_core_$id")
+            .remove("notified_plugins_$id")
+            .apply()
     }
 
     companion object {
         private const val KEY_SUBNET_SCAN = "subnet_scan"
         private const val KEY_HAS_SCANNED_ONCE = "has_scanned_once"
         private const val KEY_POLL_INTERVAL_SEC = "poll_interval_sec"
+        private const val KEY_NOTIFY_CORE = "notify_core_updates"
+        private const val KEY_NOTIFY_PLUGINS = "notify_plugin_updates"
+        private const val KEY_BG_UPDATE_MIN = "bg_update_interval_min"
         private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }
 }

@@ -49,7 +49,7 @@ class SpeakerDiscovery(
     }
 
     /** Checks online/offline status for saved speakers only (never adds deleted or new ones). */
-    fun checkSavedStatus(silent: Boolean = false) {
+    fun checkSavedStatus(silent: Boolean = false, checkUpdates: Boolean = false) {
         val saved = found.values.toList()
         if (saved.isEmpty()) {
             if (!silent) onUpdate(emptyList(), false, null)
@@ -67,10 +67,26 @@ class SpeakerDiscovery(
                                 SpeakerApi.fetchHouseName(item.baseUrl)
                             } else null
                             if (houseName != null) store.setCachedHouseName(item.id, houseName)
+                            val upd = if (isUp && checkUpdates) SpeakerApi.fetchUpdates(item.baseUrl) else null
+                            var updatedItem: SpeakerItem? = null
                             found.computeIfPresent(item.id) { _, cur ->
                                 val nextHouse = houseName ?: cur.houseName
-                                if (cur.online != isUp || cur.houseName != nextHouse) changed = true
-                                cur.copy(online = isUp, houseName = nextHouse)
+                                val nextCore = upd?.coreUpdateVersion ?: cur.coreUpdateVersion
+                                val nextPlugins = upd?.pluginUpdates?.size ?: cur.pluginUpdateCount
+                                if (cur.online != isUp || cur.houseName != nextHouse ||
+                                    cur.coreUpdateVersion != nextCore || cur.pluginUpdateCount != nextPlugins
+                                ) {
+                                    changed = true
+                                }
+                                cur.copy(
+                                    online = isUp,
+                                    houseName = nextHouse,
+                                    coreUpdateVersion = nextCore,
+                                    pluginUpdateCount = nextPlugins,
+                                ).also { updatedItem = it }
+                            }
+                            if (upd != null && updatedItem != null) {
+                                UpdateNotifier.handleUpdates(context, store, updatedItem!!, upd)
                             }
                         }
                     }
@@ -280,7 +296,18 @@ class SpeakerDiscovery(
         for (item in found.values.toList()) {
             val houseName = SpeakerApi.fetchHouseName(item.baseUrl) ?: continue
             store.setCachedHouseName(item.id, houseName)
-            found.computeIfPresent(item.id) { _, cur -> cur.copy(houseName = houseName) }
+            val upd = SpeakerApi.fetchUpdates(item.baseUrl)
+            var merged: SpeakerItem? = null
+            found.computeIfPresent(item.id) { _, cur ->
+                cur.copy(
+                    houseName = houseName,
+                    coreUpdateVersion = upd?.coreUpdateVersion ?: cur.coreUpdateVersion,
+                    pluginUpdateCount = upd?.pluginUpdates?.size ?: cur.pluginUpdateCount,
+                ).also { merged = it }
+            }
+            if (upd != null && merged != null) {
+                UpdateNotifier.handleUpdates(context, store, merged!!, upd)
+            }
         }
     }
 

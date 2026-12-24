@@ -1,6 +1,7 @@
 package com.yajarvis.launcher
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -23,6 +24,13 @@ class SpeakerAdapter(
         val item = getItem(position)
         holder.b.tvName.text = item.displayName
         holder.b.tvMeta.text = item.subtitle
+        val badge = item.updateBadge
+        if (badge != null && item.online) {
+            holder.b.tvUpdateBadge.text = badge
+            holder.b.tvUpdateBadge.visibility = View.VISIBLE
+        } else {
+            holder.b.tvUpdateBadge.visibility = View.GONE
+        }
         holder.b.dotStatus.setBackgroundResource(
             if (item.online) R.drawable.dot_online else R.drawable.dot_offline
         )

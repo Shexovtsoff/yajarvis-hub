@@ -11,8 +11,21 @@ data class SpeakerItem(
     val houseName: String = "",
     val alias: String = "",
     val online: Boolean = true,
+    val coreUpdateVersion: String = "",
+    val pluginUpdateCount: Int = 0,
 ) {
     val baseUrl: String get() = "http://$ip:$port"
+
+    val hasCoreUpdate: Boolean get() = coreUpdateVersion.isNotBlank()
+
+    val updateBadge: String?
+        get() = when {
+            hasCoreUpdate && pluginUpdateCount > 0 -> "Ядро + $pluginUpdateCount"
+            hasCoreUpdate -> "Ядро ↑"
+            pluginUpdateCount == 1 -> "Плагин ↑"
+            pluginUpdateCount > 1 -> "Плагины · $pluginUpdateCount"
+            else -> null
+        }
 
     val displayName: String
         get() = when {
