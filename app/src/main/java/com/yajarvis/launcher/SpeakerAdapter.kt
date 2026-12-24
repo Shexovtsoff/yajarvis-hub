@@ -28,7 +28,6 @@ class SpeakerAdapter(
         )
         holder.b.root.alpha = if (item.online) 1f else 0.6f
         holder.b.root.setOnClickListener { onClick(item) }
-        holder.b.btnMore.setOnClickListener { onLongClick(item) }
         holder.b.root.setOnLongClickListener {
             onLongClick(item)
             true
