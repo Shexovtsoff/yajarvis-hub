@@ -49,34 +49,38 @@ class SpeakerDiscovery(
     }
 
     /** Checks online/offline status for saved speakers only (never adds deleted or new ones). */
-    fun checkSavedStatus() {
+    fun checkSavedStatus(silent: Boolean = false) {
         val saved = found.values.toList()
         if (saved.isEmpty()) {
-            onUpdate(emptyList(), false, null)
+            if (!silent) onUpdate(emptyList(), false, null)
             return
         }
         scope.launch(Dispatchers.IO) {
+            var changed = false
             val sem = Semaphore(8)
             coroutineScope {
                 saved.map { item ->
                     async {
                         sem.withPermit {
                             val isUp = SpeakerApi.probePanel(item.ip, item.port)
-                            val houseName = if (isUp) SpeakerApi.fetchHouseName(item.baseUrl) else null
+                            val houseName = if (isUp && item.houseName.isBlank()) {
+                                SpeakerApi.fetchHouseName(item.baseUrl)
+                            } else null
                             if (houseName != null) store.setCachedHouseName(item.id, houseName)
                             found.computeIfPresent(item.id) { _, cur ->
-                                cur.copy(
-                                    online = isUp,
-                                    houseName = houseName ?: cur.houseName,
-                                )
+                                val nextHouse = houseName ?: cur.houseName
+                                if (cur.online != isUp || cur.houseName != nextHouse) changed = true
+                                cur.copy(online = isUp, houseName = nextHouse)
                             }
                         }
                     }
                 }.awaitAll()
             }
-            val list = sortedList()
-            store.saveSpeakers(list)
-            onUpdate(list, false, null)
+            if (changed || !silent) {
+                val list = sortedList()
+                store.saveSpeakers(list)
+                onUpdate(list, false, null)
+            }
         }
     }
 

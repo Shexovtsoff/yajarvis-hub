@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -20,6 +21,51 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:text="Помогает найти колонки, если роутер режет mDNS."
+        android:textColor="@color/yj_fg3"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Частота опроса статуса"
+            android:textColor="@color/yj_fg"
+            android:textSize="14.5sp" />
+
+        <TextView
+            android:id="@+id/tvPollValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="5 с"
+            android:textColor="@color/yj_acc_ink"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <com.google.android.material.slider.Slider
+        android:id="@+id/sliderPoll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:stepSize="1"
+        android:value="5"
+        android:valueFrom="0"
+        android:valueTo="60"
+        app:haloColor="@color/yj_acc_soft"
+        app:thumbColor="@color/yj_acc"
+        app:trackColorActive="@color/yj_acc"
+        app:trackColorInactive="@color/yj_line2" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="0 — выключено. Проверяет только сохранённые колонки (пока приложение открыто)."
         android:textColor="@color/yj_fg3"
         android:textSize="12sp" />
 

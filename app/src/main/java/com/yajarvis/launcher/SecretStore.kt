@@ -15,6 +15,11 @@ class SecretStore(context: Context) {
         get() = prefs.getBoolean(KEY_HAS_SCANNED_ONCE, false)
         set(value) = prefs.edit().putBoolean(KEY_HAS_SCANNED_ONCE, value).apply()
 
+    /** Status polling interval in seconds (0 = disabled, default = 5s). */
+    var pollIntervalSec: Int
+        get() = prefs.getInt(KEY_POLL_INTERVAL_SEC, 5).coerceIn(0, 60)
+        set(value) = prefs.edit().putInt(KEY_POLL_INTERVAL_SEC, value.coerceIn(0, 60)).apply()
+
     fun getAlias(ipPort: String): String = prefs.getString("alias_$ipPort", "").orEmpty()
 
     fun setAlias(ipPort: String, alias: String) {
@@ -85,6 +90,7 @@ class SecretStore(context: Context) {
     companion object {
         private const val KEY_SUBNET_SCAN = "subnet_scan"
         private const val KEY_HAS_SCANNED_ONCE = "has_scanned_once"
+        private const val KEY_POLL_INTERVAL_SEC = "poll_interval_sec"
         private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }
 }

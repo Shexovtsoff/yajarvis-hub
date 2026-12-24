@@ -18,8 +18,12 @@ import com.yajarvis.launcher.databinding.ActivityMainBinding
 import com.yajarvis.launcher.databinding.DialogSettingsBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
@@ -30,6 +34,7 @@ class MainActivity : AppCompatActivity() {
 
     private var subnets: List<LocalSubnet> = emptyList()
     private var selectedSubnet: LocalSubnet? = null
+    private var pollJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,6 +86,31 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         discovery.refreshLocalLabels()
+        startStatusPolling()
+    }
+
+    override fun onPause() {
+        stopStatusPolling()
+        super.onPause()
+    }
+
+    private fun startStatusPolling() {
+        stopStatusPolling()
+        val intervalSec = store.pollIntervalSec
+        if (intervalSec <= 0) return
+        pollJob = scope.launch {
+            while (isActive) {
+                if (discovery.hasSaved()) {
+                    discovery.checkSavedStatus(silent = true)
+                }
+                delay(intervalSec * 1000L)
+            }
+        }
+    }
+
+    private fun stopStatusPolling() {
+        pollJob?.cancel()
+        pollJob = null
     }
 
     override fun onDestroy() {
@@ -132,18 +162,32 @@ class MainActivity : AppCompatActivity() {
     private fun showSettingsDialog() {
         val db = DialogSettingsBinding.inflate(layoutInflater)
         db.swSubnetScan.isChecked = store.subnetScanEnabled
+        val formatPoll: (Int) -> String = { sec -> if (sec <= 0) "Выкл." else "$sec с" }
+        val initPoll = store.pollIntervalSec
+        db.sliderPoll.value = initPoll.toFloat()
+        db.tvPollValue.text = formatPoll(initPoll)
+        db.sliderPoll.addOnChangeListener { _, value, _ ->
+            db.tvPollValue.text = formatPoll(value.toInt())
+        }
         MaterialAlertDialogBuilder(this)
             .setTitle("Настройки")
             .setView(db.root)
             .setPositiveButton("Сохранить") { _, _ ->
+                val scanChanged = store.subnetScanEnabled != db.swSubnetScan.isChecked
                 store.subnetScanEnabled = db.swSubnetScan.isChecked
-                startDiscovery()
+                store.pollIntervalSec = db.sliderPoll.value.toInt()
+                startStatusPolling()
+                if (scanChanged) startDiscovery()
             }
             .setNegativeButton("Отмена", null)
             .show()
     }
 
     private fun openSpeaker(item: SpeakerItem) {
+        if (!item.online) {
+            Toast.makeText(this, "Колонка не в сети", Toast.LENGTH_SHORT).show()
+            return
+        }
         startActivity(
             Intent(this, SpeakerWebActivity::class.java)
                 .putExtra(SpeakerWebActivity.EXTRA_ID, item.id)
