@@ -151,11 +151,10 @@
                 android:visibility="gone">
 
                 <ImageView
-                    android:layout_width="64dp"
-                    android:layout_height="64dp"
-                    android:alpha="0.85"
+                    android:layout_width="72dp"
+                    android:layout_height="72dp"
                     android:contentDescription="@null"
-                    android:src="@drawable/ic_launcher_foreground" />
+                    android:src="@drawable/ic_launcher_round_art" />
 
                 <TextView
                     android:layout_width="wrap_content"
