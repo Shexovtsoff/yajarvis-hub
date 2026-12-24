@@ -1,4 +1,4 @@
-# YaJarvis Launcher (Android)
+# YaJarvis Hub (Android)
 
 Небольшое Android-приложение для поиска колонок **YaJarvis** в домашней сети и открытия их веб-панели прямо внутри приложения (`WebView`), оформленное в цветах панели YaJarvis (`#111116` / `#1A1A21` / `#F47A2E`).
 
