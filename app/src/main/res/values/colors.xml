@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Exact palette from YaJarvis panel (jarvisd/ui/src/app.css) -->
+    <color name="yj_bg0">#0D0D11</color>
+    <color name="yj_bg">#111116</color>
+    <color name="yj_card">#1A1A21</color>
+    <color name="yj_raise">#22222A</color>
+    <color name="yj_raise2">#2C2C36</color>
+    <color name="yj_line">#2A2A33</color>
+    <color name="yj_line2">#34343F</color>
+    <color name="yj_fg">#EDEDF2</color>
+    <color name="yj_fg2">#9C9CAB</color>
+    <color name="yj_fg3">#7C7C8B</color>
+    <color name="yj_acc">#F47A2E</color>
+    <color name="yj_acc_ink">#FFB98F</color>
+    <color name="yj_acc_soft">#3A2619</color>
+    <color name="yj_ok">#4CCF86</color>
+    <color name="yj_bad">#FF8A80</color>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.YaJarvisLauncher" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/yj_acc</item>
+        <item name="colorOnPrimary">@color/yj_fg</item>
+        <item name="colorSecondary">@color/yj_acc_ink</item>
+        <item name="colorSurface">@color/yj_card</item>
+        <item name="colorOnSurface">@color/yj_fg</item>
+        <item name="android:colorBackground">@color/yj_bg</item>
+        <item name="android:windowBackground">@color/yj_bg</item>
+        <item name="android:statusBarColor">@color/yj_bg0</item>
+        <item name="android:navigationBarColor">@color/yj_bg0</item>
+        <item name="android:textColorPrimary">@color/yj_fg</item>
+        <item name="android:textColorSecondary">@color/yj_fg2</item>
+        <item name="materialAlertDialogTheme">@style/Theme.YaJarvisDialog</item>
+    </style>
+
+    <style name="Theme.YaJarvisDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/yj_card</item>
+        <item name="colorOnSurface">@color/yj_fg</item>
+        <item name="colorPrimary">@color/yj_acc</item>
+        <item name="android:background">@color/yj_card</item>
+    </style>
+</resources>

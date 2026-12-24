@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YaJarvis</string>
+    <string name="settings">Настройки</string>
+    <string name="refresh">Обновить</string>
+    <string name="searching">Ищу колонки YaJarvis в сети…</string>
+    <string name="empty_title">Колонки не найдены</string>
+    <string name="empty_hint">Убедитесь, что телефон и колонка в одном Wi-Fi. Нажмите обновить или включите сканирование подсети в настройках.</string>
+    <string name="back">Назад</string>
+    <string name="open_in_browser">Открыть в браузере</string>
+    <string name="copy_url">Скопировать адрес</string>
+    <string name="rename_local">Переименовать в приложении</string>
+    <string name="url_copied">Адрес скопирован</string>
+    <string name="scan_all_subnets">Авто (mDNS)</string>
+</resources>

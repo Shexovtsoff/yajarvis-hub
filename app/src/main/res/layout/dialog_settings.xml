@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="8dp">
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/swSubnetScan"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Доп. сканирование подсети (:8080)"
+        android:textColor="@color/yj_fg"
+        android:textSize="14.5sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="Помогает найти колонки, если роутер режет mDNS."
+        android:textColor="@color/yj_fg3"
+        android:textSize="12sp" />
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:hint="Общий пароль панели (необязательно)">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/etPassword"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="textPassword"
+            android:textColor="@color/yj_fg" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Хранится в зашифрованном виде (Android Keystore). Нужен только чтобы подтягивать имена из «Колонки дома» без входа в каждую панель."
+        android:textColor="@color/yj_fg3"
+        android:textSize="12sp" />
+
+</LinearLayout>
