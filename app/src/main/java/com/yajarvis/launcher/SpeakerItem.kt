@@ -10,6 +10,7 @@ data class SpeakerItem(
     val version: String = "",
     val houseName: String = "",
     val alias: String = "",
+    val online: Boolean = true,
 ) {
     val baseUrl: String get() = "http://$ip:$port"
 

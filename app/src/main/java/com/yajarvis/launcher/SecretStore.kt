@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -32,6 +34,56 @@ class SecretStore(context: Context) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         prefs.edit().putString("house_$ipPort", clean).apply()
+    }
+
+    fun loadSavedSpeakers(): List<SpeakerItem> {
+        val raw = prefs.getString(KEY_SAVED_SPEAKERS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val ip = o.optString("ip", "").trim()
+                val port = o.optInt("port", 8080)
+                if (ip.isEmpty()) return@mapNotNull null
+                val id = o.optString("id", "$ip:$port")
+                SpeakerItem(
+                    id = id,
+                    ip = ip,
+                    port = port,
+                    mdnsName = o.optString("mdnsName", ""),
+                    hostLabel = o.optString("hostLabel", ""),
+                    model = o.optString("model", ""),
+                    version = o.optString("version", ""),
+                    houseName = getCachedHouseName(id).ifBlank { o.optString("houseName", "") },
+                    alias = getAlias(id),
+                    online = false,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSpeakers(items: List<SpeakerItem>) {
+        val arr = JSONArray()
+        for (it in items) {
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("ip", it.ip)
+                    .put("port", it.port)
+                    .put("mdnsName", it.mdnsName)
+                    .put("hostLabel", it.hostLabel)
+                    .put("model", it.model)
+                    .put("version", it.version)
+                    .put("houseName", it.houseName)
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_SPEAKERS, arr.toString()).apply()
+    }
+
+    fun removeSpeaker(id: String) {
+        val remaining = loadSavedSpeakers().filterNot { it.id == id }
+        saveSpeakers(remaining)
+        prefs.edit().remove("alias_$id").remove("house_$id").apply()
     }
 
     fun savePanelPassword(password: String) {
@@ -87,5 +139,6 @@ class SecretStore(context: Context) {
         private const val KEY_PWD_CT = "pwd_ct"
         private const val KEY_PWD_IV = "pwd_iv"
         private const val KEY_SUBNET_SCAN = "subnet_scan"
+        private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }
 }

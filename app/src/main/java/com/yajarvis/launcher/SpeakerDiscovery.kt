@@ -32,10 +32,27 @@ class SpeakerDiscovery(
 
     private val found = ConcurrentHashMap<String, SpeakerItem>()
 
+    init {
+        for (saved in store.loadSavedSpeakers()) {
+            found[saved.id] = saved.copy(online = false)
+        }
+    }
+
+    fun currentItems(): List<SpeakerItem> = sortedList()
+
+    fun hasSaved(): Boolean = found.isNotEmpty()
+
+    fun remove(id: String) {
+        found.remove(id)
+        store.removeSpeaker(id)
+        onUpdate(sortedList(), scanJob?.isActive == true, null)
+    }
+
     fun start(subnet: LocalSubnet?, doSubnetScan: Boolean) {
         stop()
-        found.clear()
-        onUpdate(emptyList(), true, "Поиск по mDNS (_http._tcp.local)…")
+        // Keep previously saved speakers visible (gray/offline until confirmed).
+        found.replaceAll { _, item -> item.copy(online = false) }
+        onUpdate(sortedList(), true, "Поиск по mDNS (_http._tcp.local)…")
         acquireMulticastLock()
 
         val l = object : NsdManager.DiscoveryListener {
@@ -55,8 +72,14 @@ class SpeakerDiscovery(
 
             override fun onServiceLost(info: NsdServiceInfo) {
                 val name = info.serviceName.orEmpty()
-                val removed = found.entries.removeIf { it.value.mdnsName == name }
-                if (removed) onUpdate(sortedList(), scanJob?.isActive == true, null)
+                var changed = false
+                found.replaceAll { _, item ->
+                    if (item.mdnsName == name && item.online) {
+                        changed = true
+                        item.copy(online = false)
+                    } else item
+                }
+                if (changed) onUpdate(sortedList(), scanJob?.isActive == true, null)
             }
         }
         listener = l
@@ -72,7 +95,8 @@ class SpeakerDiscovery(
                         async {
                             sem.withPermit {
                                 val key = "$ip:$DEFAULT_PORT"
-                                if (!found.containsKey(key) && SpeakerApi.probePanel(ip, DEFAULT_PORT)) {
+                                val cur = found[key]
+                                if ((cur == null || !cur.online) && SpeakerApi.probePanel(ip, DEFAULT_PORT)) {
                                     addSpeaker(
                                         SpeakerItem(
                                             id = key,
@@ -80,6 +104,7 @@ class SpeakerDiscovery(
                                             port = DEFAULT_PORT,
                                             houseName = store.getCachedHouseName(key),
                                             alias = store.getAlias(key),
+                                            online = true,
                                         )
                                     )
                                 }
@@ -90,8 +115,26 @@ class SpeakerDiscovery(
             } else {
                 kotlinx.coroutines.delay(4000)
             }
+            // Direct check for saved speakers that didn't answer mDNS (e.g. multicast drop).
+            val stillOffline = found.values.filter { !it.online }
+            if (stillOffline.isNotEmpty()) {
+                val sem = Semaphore(8)
+                coroutineScope {
+                    stillOffline.map { item ->
+                        async {
+                            sem.withPermit {
+                                if (SpeakerApi.probePanel(item.ip, item.port)) {
+                                    found.computeIfPresent(item.id) { _, cur -> cur.copy(online = true) }
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
             enrichHouseNames()
-            onUpdate(sortedList(), false, null)
+            val list = sortedList()
+            store.saveSpeakers(list)
+            onUpdate(list, false, null)
         }
     }
 
@@ -153,6 +196,7 @@ class SpeakerDiscovery(
                                 version = attrs["version"].orEmpty(),
                                 houseName = store.getCachedHouseName(key),
                                 alias = store.getAlias(key),
+                                online = true,
                             )
                         )
                     }
@@ -180,15 +224,20 @@ class SpeakerDiscovery(
             version = item.version.ifBlank { prev.version },
             houseName = item.houseName.ifBlank { prev.houseName },
             alias = item.alias.ifBlank { prev.alias },
+            online = true,
         )
         found[item.id] = merged
-        onUpdate(sortedList(), scanJob?.isActive == true, null)
+        val list = sortedList()
+        store.saveSpeakers(list)
+        onUpdate(list, scanJob?.isActive == true, null)
         scope.launch(Dispatchers.IO) {
             val pwd = store.loadPanelPassword()
             val houseName = SpeakerApi.fetchHouseName(merged.baseUrl, pwd) ?: return@launch
             store.setCachedHouseName(merged.id, houseName)
             found.computeIfPresent(merged.id) { _, cur -> cur.copy(houseName = houseName) }
-            onUpdate(sortedList(), scanJob?.isActive == true, null)
+            val updated = sortedList()
+            store.saveSpeakers(updated)
+            onUpdate(updated, scanJob?.isActive == true, null)
         }
     }
 
@@ -209,7 +258,7 @@ class SpeakerDiscovery(
     }
 
     private fun sortedList(): List<SpeakerItem> =
-        found.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.ip }))
+        found.values.sortedWith(compareByDescending<SpeakerItem> { it.online }.thenBy { it.displayName.lowercase() }.thenBy { it.ip })
 
     private fun acquireMulticastLock() {
         runCatching {

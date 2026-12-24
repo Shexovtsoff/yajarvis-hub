@@ -23,6 +23,10 @@ class SpeakerAdapter(
         val item = getItem(position)
         holder.b.tvName.text = item.displayName
         holder.b.tvMeta.text = item.subtitle
+        holder.b.dotStatus.setBackgroundResource(
+            if (item.online) R.drawable.dot_online else R.drawable.dot_offline
+        )
+        holder.b.root.alpha = if (item.online) 1f else 0.6f
         holder.b.root.setOnClickListener { onClick(item) }
         holder.b.root.setOnLongClickListener {
             onLongClick(item)

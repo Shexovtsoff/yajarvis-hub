@@ -12,6 +12,7 @@
     android:paddingVertical="14dp">
 
     <View
+        android:id="@+id/dotStatus"
         android:layout_width="8dp"
         android:layout_height="8dp"
         android:layout_marginEnd="12dp"

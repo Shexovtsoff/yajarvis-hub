@@ -64,6 +64,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         refreshSubnets()
+        val saved = discovery.currentItems()
+        if (saved.isNotEmpty()) {
+            adapter.submitList(saved)
+            b.emptyView.visibility = View.GONE
+        }
         startDiscovery()
     }
 
@@ -147,6 +152,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.rename_local),
             getString(R.string.open_in_browser),
             getString(R.string.copy_url),
+            getString(R.string.delete_from_list),
         )
         MaterialAlertDialogBuilder(this)
             .setTitle(item.displayName)
@@ -158,6 +164,10 @@ class MainActivity : AppCompatActivity() {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("YaJarvis", item.baseUrl))
                         Toast.makeText(this, R.string.url_copied, Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        discovery.remove(item.id)
+                        Toast.makeText(this, "Удалено: ${item.displayName}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

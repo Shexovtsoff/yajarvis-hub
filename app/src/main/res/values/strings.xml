@@ -10,6 +10,7 @@
     <string name="open_in_browser">Открыть в браузере</string>
     <string name="copy_url">Скопировать адрес</string>
     <string name="rename_local">Переименовать в приложении</string>
+    <string name="delete_from_list">Удалить из списка</string>
     <string name="url_copied">Адрес скопирован</string>
     <string name="scan_all_subnets">Авто (mDNS)</string>
 </resources>
