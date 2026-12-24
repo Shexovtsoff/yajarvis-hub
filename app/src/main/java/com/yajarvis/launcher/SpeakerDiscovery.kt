@@ -48,6 +48,38 @@ class SpeakerDiscovery(
         onUpdate(sortedList(), scanJob?.isActive == true, null)
     }
 
+    /** Checks online/offline status for saved speakers only (never adds deleted or new ones). */
+    fun checkSavedStatus() {
+        val saved = found.values.toList()
+        if (saved.isEmpty()) {
+            onUpdate(emptyList(), false, null)
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val sem = Semaphore(8)
+            coroutineScope {
+                saved.map { item ->
+                    async {
+                        sem.withPermit {
+                            val isUp = SpeakerApi.probePanel(item.ip, item.port)
+                            val houseName = if (isUp) SpeakerApi.fetchHouseName(item.baseUrl) else null
+                            if (houseName != null) store.setCachedHouseName(item.id, houseName)
+                            found.computeIfPresent(item.id) { _, cur ->
+                                cur.copy(
+                                    online = isUp,
+                                    houseName = houseName ?: cur.houseName,
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            val list = sortedList()
+            store.saveSpeakers(list)
+            onUpdate(list, false, null)
+        }
+    }
+
     fun start(subnet: LocalSubnet?, doSubnetScan: Boolean) {
         stop()
         // Keep previously saved speakers visible (gray/offline until confirmed).

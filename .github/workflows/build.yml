@@ -24,17 +24,24 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build APK
+        run: |
+          gradle assembleDebug --no-daemon
+          mkdir -p dist
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/yajarvis-hub-${GITHUB_REF_NAME}.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/yajarvis-hub.apk"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yajarvis-hub-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: yajarvis-hub-apk
+          path: dist/*.apk
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: dist/*.apk

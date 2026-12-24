@@ -69,7 +69,13 @@ class MainActivity : AppCompatActivity() {
             adapter.submitList(saved)
             b.emptyView.visibility = View.GONE
         }
-        startDiscovery()
+        if (!store.hasScannedOnce && saved.isEmpty()) {
+            store.hasScannedOnce = true
+            startDiscovery()
+        } else {
+            // Do not auto-scan on subsequent launches so deleted speakers stay removed.
+            discovery.checkSavedStatus()
+        }
     }
 
     override fun onResume() {
@@ -99,6 +105,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startDiscovery() {
+        store.hasScannedOnce = true
         refreshSubnets()
         discovery.start(selectedSubnet, store.subnetScanEnabled)
     }
