@@ -33,6 +33,29 @@ class SecretStore(context: Context) {
         get() = prefs.getInt(KEY_BG_UPDATE_MIN, 30).coerceIn(15, 180)
         set(value) = prefs.edit().putInt(KEY_BG_UPDATE_MIN, value.coerceIn(15, 180)).apply()
 
+    var skippedAppVersion: String
+        get() = prefs.getString(KEY_SKIPPED_APP_VERSION, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SKIPPED_APP_VERSION, value.trim()).apply()
+
+    var mediaNotificationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MEDIA_NOTIFICATION, true)
+        set(value) = prefs.edit().putBoolean(KEY_MEDIA_NOTIFICATION, value).apply()
+
+    var lastShareSpeakerId: String
+        get() = prefs.getString(KEY_LAST_SHARE_SPEAKER, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_SHARE_SPEAKER, value.trim()).apply()
+
+    fun getWidgetSpeakerId(appWidgetId: Int): String =
+        prefs.getString("widget_speaker_$appWidgetId", "").orEmpty()
+
+    fun setWidgetSpeakerId(appWidgetId: Int, speakerId: String) {
+        prefs.edit().putString("widget_speaker_$appWidgetId", speakerId.trim()).apply()
+    }
+
+    fun removeWidgetSpeaker(appWidgetId: Int) {
+        prefs.edit().remove("widget_speaker_$appWidgetId").apply()
+    }
+
     fun getAlias(ipPort: String): String = prefs.getString("alias_$ipPort", "").orEmpty()
 
     fun setAlias(ipPort: String, alias: String) {
@@ -126,6 +149,9 @@ class SecretStore(context: Context) {
         private const val KEY_NOTIFY_CORE = "notify_core_updates"
         private const val KEY_NOTIFY_PLUGINS = "notify_plugin_updates"
         private const val KEY_BG_UPDATE_MIN = "bg_update_interval_min"
+        private const val KEY_SKIPPED_APP_VERSION = "skipped_app_version"
+        private const val KEY_MEDIA_NOTIFICATION = "media_notification_enabled"
+        private const val KEY_LAST_SHARE_SPEAKER = "last_share_speaker_id"
         private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }
 }

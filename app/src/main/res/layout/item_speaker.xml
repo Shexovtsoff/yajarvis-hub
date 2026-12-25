@@ -6,23 +6,105 @@
     android:background="@drawable/bg_speaker_card_ripple"
     android:clickable="true"
     android:focusable="true"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:paddingHorizontal="16dp"
     android:paddingVertical="14dp">
 
-    <View
-        android:id="@+id/dotStatus"
-        android:layout_width="8dp"
-        android:layout_height="8dp"
-        android:layout_marginEnd="12dp"
-        android:background="@drawable/dot_online" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <View
+            android:id="@+id/dotStatus"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/dot_online" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvName"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/yj_fg"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvUpdateBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_update_badge"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="3dp"
+                    android:textColor="@color/yj_acc_ink"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvMeta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/yj_fg2"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvLiveStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/yj_acc_ink"
+                android:textSize="12.5sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_chevron_right" />
+    </LinearLayout>
 
     <LinearLayout
-        android:layout_width="0dp"
+        android:id="@+id/quickActionsContainer"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/yj_line" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -30,47 +112,96 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tvName"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/yj_fg"
-                android:textSize="17sp"
-                android:textStyle="bold" />
+            <ImageButton
+                android:id="@+id/btnPlayPause"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_quick_btn"
+                android:contentDescription="Пауза / Воспроизведение"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_play" />
 
-            <TextView
-                android:id="@+id/tvUpdateBadge"
+            <ImageButton
+                android:id="@+id/btnNext"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_quick_btn"
+                android:contentDescription="Следующий трек"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_skip_next"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnStop"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_quick_btn"
+                android:contentDescription="Стоп"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_stop" />
+
+            <LinearLayout
+                android:id="@+id/btnDismissTimer"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_update_badge"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="2dp"
-                android:textColor="@color/yj_acc_ink"
-                android:textSize="11sp"
-                android:textStyle="bold"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_quick_btn_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_alarm_off" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:text="Выкл."
+                    android:textColor="@color/yj_acc_ink"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnNight"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_quick_btn"
+                android:contentDescription="Ночной режим"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_night" />
+
+            <ImageButton
+                android:id="@+id/btnLamp"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_quick_btn"
+                android:contentDescription="Подсветка / ночник"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_lamp"
                 android:visibility="gone" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvMeta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/yj_fg2"
-            android:textSize="13sp" />
     </LinearLayout>
-
-    <ImageView
-        android:layout_width="22dp"
-        android:layout_height="22dp"
-        android:layout_marginStart="8dp"
-        android:contentDescription="@null"
-        android:src="@drawable/ic_chevron_right" />
 
 </LinearLayout>

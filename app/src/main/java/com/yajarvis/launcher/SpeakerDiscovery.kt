@@ -48,6 +48,23 @@ class SpeakerDiscovery(
         onUpdate(sortedList(), scanJob?.isActive == true, null)
     }
 
+    fun clearUpdateFlags(speakerId: String, clearCore: Boolean, clearPlugins: Boolean) {
+        var changed = false
+        found.computeIfPresent(speakerId) { _, cur ->
+            val nextCore = if (clearCore) "" else cur.coreUpdateVersion
+            val nextPlugins = if (clearPlugins) 0 else cur.pluginUpdateCount
+            if (nextCore != cur.coreUpdateVersion || nextPlugins != cur.pluginUpdateCount) {
+                changed = true
+            }
+            cur.copy(coreUpdateVersion = nextCore, pluginUpdateCount = nextPlugins)
+        }
+        if (changed) {
+            val list = sortedList()
+            store.saveSpeakers(list)
+            onUpdate(list, scanJob?.isActive == true, null)
+        }
+    }
+
     /** Checks online/offline status for saved speakers only (never adds deleted or new ones). */
     fun checkSavedStatus(silent: Boolean = false, checkUpdates: Boolean = false) {
         val saved = found.values.toList()
@@ -68,22 +85,70 @@ class SpeakerDiscovery(
                             } else null
                             if (houseName != null) store.setCachedHouseName(item.id, houseName)
                             val upd = if (isUp && checkUpdates) SpeakerApi.fetchUpdates(item.baseUrl) else null
+                            val quick = if (isUp) SpeakerApi.fetchQuickStatus(item.baseUrl) else null
+                            val snapFallback = if (isUp && quick != null && (quick.playing || quick.paused) && quick.trackTitle.isBlank()) {
+                                SpeakerApi.fetchMusicSnapshot(item.baseUrl)
+                            } else null
+                            val lamp = if (isUp && quick != null) SpeakerApi.fetchLampState(item.baseUrl) else null
                             var updatedItem: SpeakerItem? = null
                             found.computeIfPresent(item.id) { _, cur ->
                                 val nextHouse = houseName ?: cur.houseName
                                 val nextCore = upd?.coreUpdateVersion ?: cur.coreUpdateVersion
                                 val nextPlugins = upd?.pluginUpdates?.size ?: cur.pluginUpdateCount
-                                if (cur.online != isUp || cur.houseName != nextHouse ||
-                                    cur.coreUpdateVersion != nextCore || cur.pluginUpdateCount != nextPlugins
-                                ) {
-                                    changed = true
+                                val nextItem = if (!isUp) {
+                                    cur.copy(
+                                        online = false,
+                                        houseName = nextHouse,
+                                        coreUpdateVersion = nextCore,
+                                        pluginUpdateCount = nextPlugins,
+                                        hasSession = false,
+                                        musicPlaying = false,
+                                        musicPaused = false,
+                                        trackTitle = "",
+                                        trackAuthor = "",
+                                        timersRinging = false,
+                                        timersCount = 0,
+                                        talking = false,
+                                        lampOn = false,
+                                    )
+                                } else if (quick != null) {
+                                    val resolvedTitle = quick.trackTitle.ifBlank { snapFallback?.title.orEmpty() }
+                                    val resolvedAuthor = quick.trackAuthor.ifBlank { snapFallback?.author.orEmpty() }
+                                    cur.copy(
+                                        online = true,
+                                        houseName = nextHouse,
+                                        coreUpdateVersion = nextCore,
+                                        pluginUpdateCount = nextPlugins,
+                                        hasSession = true,
+                                        musicPlaying = quick.playing,
+                                        musicPaused = quick.paused,
+                                        trackTitle = resolvedTitle,
+                                        trackAuthor = resolvedAuthor,
+                                        timersRinging = quick.timersRinging,
+                                        timersCount = quick.timersCount,
+                                        nightMode = quick.nightMode,
+                                        talking = quick.talking,
+                                        lampAvailable = lamp?.available ?: cur.lampAvailable,
+                                        lampOn = lamp?.activeLamp != null,
+                                    )
+                                } else {
+                                    cur.copy(
+                                        online = true,
+                                        houseName = nextHouse,
+                                        coreUpdateVersion = nextCore,
+                                        pluginUpdateCount = nextPlugins,
+                                        hasSession = false,
+                                        musicPlaying = false,
+                                        musicPaused = false,
+                                        trackTitle = "",
+                                        trackAuthor = "",
+                                        timersRinging = false,
+                                        timersCount = 0,
+                                        talking = false,
+                                    )
                                 }
-                                cur.copy(
-                                    online = isUp,
-                                    houseName = nextHouse,
-                                    coreUpdateVersion = nextCore,
-                                    pluginUpdateCount = nextPlugins,
-                                ).also { updatedItem = it }
+                                if (nextItem != cur) changed = true
+                                nextItem.also { updatedItem = it }
                             }
                             if (upd != null && updatedItem != null) {
                                 UpdateNotifier.handleUpdates(context, store, updatedItem!!, upd)

@@ -9,18 +9,24 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.animation.Animation
 import android.view.animation.RotateAnimation
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.yajarvis.launcher.databinding.ActivityMainBinding
 import com.yajarvis.launcher.databinding.DialogSettingsBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +35,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
@@ -40,10 +48,28 @@ class MainActivity : AppCompatActivity() {
     private var subnets: List<LocalSubnet> = emptyList()
     private var selectedSubnet: LocalSubnet? = null
     private var pollJob: Job? = null
+    private var appUpdateJob: Job? = null
+    private var pendingUpdateRelease: AppReleaseInfo? = null
+    private var appUpdateDialogShown: Boolean = false
+    private var progressDialog: AlertDialog? = null
+    private var lastSyncedMediaKey: String = ""
+    private var lastWidgetDigest: String = ""
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled cleanly on next notification attempt. */ }
+
+    private val installPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val pending = pendingUpdateRelease
+        pendingUpdateRelease = null
+        if (pending != null && packageManager.canRequestPackageInstalls()) {
+            downloadAndInstallApk(pending)
+        } else if (pending != null) {
+            Toast.makeText(this, "Разрешите установку из этого источника, чтобы обновить приложение", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +80,27 @@ class MainActivity : AppCompatActivity() {
         adapter = SpeakerAdapter(
             onClick = { openSpeaker(it) },
             onLongClick = { showSpeakerMenu(it) },
+            onBadgeClick = { openSpeakerUpdateDialog(it) },
+            onPlayPause = { item ->
+                val action = if (item.musicPlaying && !item.musicPaused) "pause" else "resume"
+                runQuickAction(item) { SpeakerApi.sendMusicAction(item.baseUrl, action) }
+            },
+            onNext = { item ->
+                runQuickAction(item) { SpeakerApi.sendMusicAction(item.baseUrl, "next") }
+            },
+            onStop = { item ->
+                runQuickAction(item) { SpeakerApi.sendStop(item.baseUrl) }
+            },
+            onDismissTimer = { item ->
+                runQuickAction(item) { SpeakerApi.dismissTimers(item.baseUrl) }
+            },
+            onToggleNight = { item ->
+                runQuickAction(item) { SpeakerApi.setNightMode(item.baseUrl, !item.nightMode) }
+            },
+            onToggleLamp = { item ->
+                val nextLamp = if (item.lampOn) "off" else "night"
+                runQuickAction(item) { SpeakerApi.setLamp(item.baseUrl, nextLamp) }
+            },
         )
         b.rvSpeakers.layoutManager = LinearLayoutManager(this)
         b.rvSpeakers.adapter = adapter
@@ -74,6 +121,8 @@ class MainActivity : AppCompatActivity() {
                 if (status != null) b.tvScanStatus.text = status
                 b.emptyView.visibility = if (!scanning && items.isEmpty()) View.VISIBLE else View.GONE
                 if (scanning) startSpin() else b.btnRefresh.clearAnimation()
+                syncMediaService(items)
+                syncWidgetsIfChanged(items)
             }
         }
 
@@ -94,6 +143,7 @@ class MainActivity : AppCompatActivity() {
             // Do not auto-scan on subsequent launches so deleted speakers stay removed.
             discovery.checkSavedStatus(silent = false, checkUpdates = true)
         }
+        checkAppUpdate(manual = false)
     }
 
     override fun onResume() {
@@ -127,6 +177,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        appUpdateJob?.cancel()
+        appUpdateJob = null
+        progressDialog?.dismiss()
+        progressDialog = null
         discovery.stop()
         scope.cancel()
         super.onDestroy()
@@ -177,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         db.swSubnetScan.isChecked = store.subnetScanEnabled
         db.swNotifyCore.isChecked = store.notifyCoreUpdates
         db.swNotifyPlugins.isChecked = store.notifyPluginUpdates
+        db.swMediaNotification.isChecked = store.mediaNotificationEnabled
         val formatPoll: (Int) -> String = { sec -> if (sec <= 0) "Выкл." else "$sec с" }
         val initPoll = store.pollIntervalSec
         db.sliderPoll.value = initPoll.toFloat()
@@ -191,7 +246,8 @@ class MainActivity : AppCompatActivity() {
         db.sliderBgUpdate.addOnChangeListener { _, value, _ ->
             db.tvBgUpdateValue.text = formatBg(value.toInt())
         }
-        MaterialAlertDialogBuilder(this)
+        db.tvAppVersion.text = "YaJarvis Hub v${AppUpdater.currentAppVersion(this)}"
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("Настройки")
             .setView(db.root)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -200,6 +256,13 @@ class MainActivity : AppCompatActivity() {
                 store.pollIntervalSec = db.sliderPoll.value.toInt()
                 store.notifyCoreUpdates = db.swNotifyCore.isChecked
                 store.notifyPluginUpdates = db.swNotifyPlugins.isChecked
+                store.mediaNotificationEnabled = db.swMediaNotification.isChecked
+                if (!store.mediaNotificationEnabled) {
+                    MediaPlaybackService.stopService(this)
+                    lastSyncedMediaKey = ""
+                } else {
+                    syncMediaService(discovery.currentItems())
+                }
                 store.bgUpdateIntervalMin = db.sliderBgUpdate.value.toInt()
                 requestNotificationPermissionIfNeeded()
                 syncUpdateWorker()
@@ -207,7 +270,191 @@ class MainActivity : AppCompatActivity() {
                 if (scanChanged) startDiscovery()
             }
             .setNegativeButton("Отмена", null)
+            .create()
+        db.btnCheckAppUpdate.setOnClickListener {
+            dialog.dismiss()
+            checkAppUpdate(manual = true)
+        }
+        dialog.show()
+    }
+
+    private fun checkAppUpdate(manual: Boolean) {
+        val currentVersion = AppUpdater.currentAppVersion(this)
+        if (manual) {
+            Toast.makeText(this, "Проверяю обновления…", Toast.LENGTH_SHORT).show()
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                AppUpdater.checkForUpdate(currentVersion)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            when (result) {
+                is AppUpdateCheckResult.Available -> {
+                    val release = result.release
+                    if (manual || (!appUpdateDialogShown && release.version != store.skippedAppVersion)) {
+                        appUpdateDialogShown = true
+                        showAppUpdateDialog(release, currentVersion)
+                    }
+                }
+                AppUpdateCheckResult.UpToDate -> {
+                    if (manual) {
+                        Toast.makeText(this@MainActivity, "Установлена последняя версия (v$currentVersion)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                AppUpdateCheckResult.Error -> {
+                    if (manual) {
+                        Toast.makeText(this@MainActivity, "Не удалось проверить обновления на GitHub", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showAppUpdateDialog(release: AppReleaseInfo, currentVersion: String) {
+        val msg = buildString {
+            append("Версия v${release.version} (установлена v$currentVersion)")
+            if (release.apkSizeBytes > 0L) {
+                val mb = release.apkSizeBytes / (1024.0 * 1024.0)
+                append(String.format(Locale.US, "\nРазмер: %.1f МБ", mb))
+            }
+            if (release.notes.isNotBlank()) {
+                val trimmed = release.notes.take(600)
+                append("\n\n")
+                append(trimmed)
+                if (release.notes.length > 600) append("…")
+            }
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Доступно обновление приложения")
+            .setMessage(msg)
+            .setPositiveButton("Установить") { _, _ -> startAppUpdateInstall(release) }
+            .setNegativeButton("Позже", null)
+            .setNeutralButton("Пропустить") { _, _ ->
+                store.skippedAppVersion = release.version
+            }
             .show()
+    }
+
+    private fun startAppUpdateInstall(release: AppReleaseInfo) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            pendingUpdateRelease = release
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Разрешение на установку")
+                .setMessage("Чтобы обновить YaJarvis Hub прямо из приложения, разрешите Android установку пакетов из этого источника.")
+                .setPositiveButton("Открыть настройки") { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    )
+                    installPermLauncher.launch(intent)
+                }
+                .setNegativeButton("Отмена") { _, _ -> pendingUpdateRelease = null }
+                .show()
+            return
+        }
+        downloadAndInstallApk(release)
+    }
+
+    private fun downloadAndInstallApk(release: AppReleaseInfo) {
+        appUpdateJob?.cancel()
+        progressDialog?.dismiss()
+
+        val padH = (20 * resources.displayMetrics.density).toInt()
+        val padV = (14 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, 0)
+        }
+        val statusText = TextView(this).apply {
+            text = "Скачивание…"
+            setTextColor(getColor(R.color.yj_fg2))
+            textSize = 13.5f
+        }
+        val progressBar = LinearProgressIndicator(this).apply {
+            isIndeterminate = true
+            setIndicatorColor(getColor(R.color.yj_acc))
+            trackColor = getColor(R.color.yj_line2)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = (12 * resources.displayMetrics.density).toInt()
+            }
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Обновление v${release.version}")
+            .setView(container)
+            .setCancelable(false)
+            .setNegativeButton("Отмена") { _, _ ->
+                appUpdateJob?.cancel()
+            }
+            .create()
+        progressDialog = dlg
+        dlg.show()
+
+        val userAgentVer = AppUpdater.currentAppVersion(this)
+        lateinit var job: Job
+        job = scope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    AppUpdater.downloadApk(
+                        context = this@MainActivity,
+                        release = release,
+                        userAgentVersion = userAgentVer,
+                        onProgress = { downloaded, total ->
+                            runOnUiThread {
+                                if (progressDialog !== dlg || !dlg.isShowing) return@runOnUiThread
+                                if (total > 0L) {
+                                    progressBar.isIndeterminate = false
+                                    progressBar.max = 100
+                                    progressBar.progress = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                    val dMb = downloaded / (1024.0 * 1024.0)
+                                    val tMb = total / (1024.0 * 1024.0)
+                                    statusText.text = String.format(Locale.US, "Скачивание: %.1f / %.1f МБ", dMb, tMb)
+                                } else {
+                                    progressBar.isIndeterminate = true
+                                    val dMb = downloaded / (1024.0 * 1024.0)
+                                    statusText.text = String.format(Locale.US, "Скачивание: %.1f МБ", dMb)
+                                }
+                            }
+                        },
+                        isCancelled = { !job.isActive },
+                    )
+                }
+                if (progressDialog === dlg) {
+                    dlg.dismiss()
+                    progressDialog = null
+                }
+                if (!isFinishing && !isDestroyed) {
+                    startActivity(AppUpdater.buildInstallIntent(this@MainActivity, apkFile))
+                }
+            } catch (_: CancellationException) {
+                if (progressDialog === dlg) {
+                    dlg.dismiss()
+                    progressDialog = null
+                }
+            } catch (e: Throwable) {
+                if (progressDialog === dlg) {
+                    dlg.dismiss()
+                    progressDialog = null
+                }
+                if (!isFinishing && !isDestroyed) {
+                    val detail = e.message?.take(200).orEmpty()
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Не удалось скачать обновление")
+                        .setMessage(if (detail.isNotBlank()) "Ошибка: $detail" else "Проверьте подключение к интернету.")
+                        .setPositiveButton("Открыть на GitHub") { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                        }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                }
+            }
+        }
+        appUpdateJob = job
     }
 
     private fun syncUpdateWorker() {
@@ -240,29 +487,223 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun showSpeakerMenu(item: SpeakerItem) {
-        val actions = arrayOf(
-            getString(R.string.rename_local),
-            getString(R.string.open_in_browser),
-            getString(R.string.copy_url),
-            getString(R.string.delete_from_list),
-        )
-        MaterialAlertDialogBuilder(this)
-            .setTitle(item.displayName)
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> showRenameDialog(item)
-                    1 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.baseUrl)))
-                    2 -> {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("YaJarvis", item.baseUrl))
-                        Toast.makeText(this, R.string.url_copied, Toast.LENGTH_SHORT).show()
-                    }
-                    3 -> {
-                        discovery.remove(item.id)
-                        Toast.makeText(this, "Удалено: ${item.displayName}", Toast.LENGTH_SHORT).show()
+    private fun syncMediaService(items: List<SpeakerItem>) {
+        if (!store.mediaNotificationEnabled) return
+        val active = items.firstOrNull { it.online && (it.musicPlaying || it.musicPaused) }
+        if (active == null) {
+            lastSyncedMediaKey = ""
+            return
+        }
+        val key = "${active.id}|${active.musicPlaying}|${active.musicPaused}|${active.trackTitle}"
+        if (key != lastSyncedMediaKey) {
+            lastSyncedMediaKey = key
+            MediaPlaybackService.syncIfPlaying(this, active)
+        }
+    }
+
+    private fun syncWidgetsIfChanged(items: List<SpeakerItem>) {
+        val digest = items.joinToString(";") {
+            "${it.id}:${it.online}:${it.musicPlaying}:${it.musicPaused}:${it.trackTitle}:${it.timersRinging}"
+        }
+        if (digest != lastWidgetDigest) {
+            lastWidgetDigest = digest
+            YaJarvisWidgetProvider.requestRefreshAll(this)
+        }
+    }
+
+    private fun runQuickAction(item: SpeakerItem, call: () -> ApiActionResult) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { call() }
+            if (isFinishing || isDestroyed) return@launch
+            if (result is ApiActionResult.Error) {
+                Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_SHORT).show()
+            } else {
+                discovery.checkSavedStatus(silent = true)
+                YaJarvisWidgetProvider.requestRefreshAll(this@MainActivity)
+            }
+        }
+    }
+
+    private fun openSpeakerUpdateDialog(item: SpeakerItem) {
+        if (!item.online) {
+            Toast.makeText(this, "Колонка не в сети", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Проверяю доступные обновления…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val info = withContext(Dispatchers.IO) { SpeakerApi.fetchUpdates(item.baseUrl) }
+            if (isFinishing || isDestroyed) return@launch
+            if (info == null) {
+                Toast.makeText(this@MainActivity, "Войдите в веб-панель колонки", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val hasCore = info.coreUpdateVersion.isNotBlank()
+            val plugins = info.pluginUpdates
+            if (!hasCore && plugins.isEmpty()) {
+                discovery.clearUpdateFlags(item.id, clearCore = true, clearPlugins = true)
+                Toast.makeText(this@MainActivity, "Обновлений нет — всё актуально", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val msg = buildString {
+                if (hasCore) {
+                    append("Ядро: v${info.coreUpdateVersion}")
+                }
+                if (plugins.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Плагины (${plugins.size}):")
+                    for (p in plugins) {
+                        append("\n• ${p.name}: ${p.currentVersion} → ${p.latestVersion}")
                     }
                 }
+            }
+            val builder = MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("Обновления: ${item.displayName}")
+                .setMessage(msg)
+                .setNegativeButton("Отмена", null)
+            when {
+                hasCore && plugins.isNotEmpty() -> {
+                    builder.setPositiveButton("Обновить всё") { _, _ ->
+                        executeSpeakerUpdates(item, updateCore = true, plugins = plugins)
+                    }
+                    builder.setNeutralButton("Только плагины") { _, _ ->
+                        executeSpeakerUpdates(item, updateCore = false, plugins = plugins)
+                    }
+                }
+                hasCore -> {
+                    builder.setPositiveButton("Обновить ядро") { _, _ ->
+                        executeSpeakerUpdates(item, updateCore = true, plugins = emptyList())
+                    }
+                }
+                else -> {
+                    builder.setPositiveButton("Обновить плагины") { _, _ ->
+                        executeSpeakerUpdates(item, updateCore = false, plugins = plugins)
+                    }
+                }
+            }
+            builder.show()
+        }
+    }
+
+    private fun executeSpeakerUpdates(
+        item: SpeakerItem,
+        updateCore: Boolean,
+        plugins: List<PluginUpdate>,
+    ) {
+        progressDialog?.dismiss()
+        val padH = (20 * resources.displayMetrics.density).toInt()
+        val padV = (14 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, 0)
+        }
+        val statusText = TextView(this).apply {
+            text = "Обновляю колонку…"
+            setTextColor(getColor(R.color.yj_fg2))
+            textSize = 13.5f
+        }
+        val bar = LinearProgressIndicator(this).apply {
+            isIndeterminate = true
+            setIndicatorColor(getColor(R.color.yj_acc))
+            trackColor = getColor(R.color.yj_line2)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = (12 * resources.displayMetrics.density).toInt()
+            }
+        }
+        container.addView(statusText)
+        container.addView(bar)
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Обновление: ${item.displayName}")
+            .setView(container)
+            .setCancelable(false)
+            .create()
+        progressDialog = dlg
+        dlg.show()
+
+        scope.launch {
+            val messages = mutableListOf<String>()
+            var anyError = false
+            var coreOk = false
+            var pluginsOk = false
+
+            if (plugins.isNotEmpty()) {
+                statusText.text = "Обновление плагинов (${plugins.size})…"
+                val pr = withContext(Dispatchers.IO) { SpeakerApi.updateAllPlugins(item.baseUrl, plugins) }
+                when (pr) {
+                    is ApiActionResult.Ok -> {
+                        pluginsOk = true
+                        if (pr.message.isNotBlank()) messages += pr.message
+                    }
+                    is ApiActionResult.Error -> {
+                        anyError = true
+                        messages += pr.message
+                    }
+                }
+            }
+            if (updateCore) {
+                statusText.text = "Установка обновления ядра…"
+                val cr = withContext(Dispatchers.IO) { SpeakerApi.installCoreUpdate(item.baseUrl) }
+                when (cr) {
+                    is ApiActionResult.Ok -> {
+                        coreOk = true
+                        if (cr.message.isNotBlank()) messages += cr.message
+                    }
+                    is ApiActionResult.Error -> {
+                        anyError = true
+                        messages += cr.message
+                    }
+                }
+            }
+
+            if (progressDialog === dlg) {
+                dlg.dismiss()
+                progressDialog = null
+            }
+            if (isFinishing || isDestroyed) return@launch
+
+            discovery.clearUpdateFlags(item.id, clearCore = coreOk, clearPlugins = pluginsOk)
+            val summary = messages.joinToString("\n").ifBlank { "Готово" }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(if (anyError) "Обновление завершено с замечаниями" else "Обновление запущено")
+                .setMessage(summary)
+                .setPositiveButton("OK", null)
+                .show()
+
+            if (coreOk) {
+                scope.launch {
+                    delay(8000L)
+                    discovery.checkSavedStatus(silent = true, checkUpdates = true)
+                }
+            } else {
+                discovery.checkSavedStatus(silent = true, checkUpdates = true)
+            }
+        }
+    }
+
+    private fun showSpeakerMenu(item: SpeakerItem) {
+        val entries = mutableListOf<Pair<String, () -> Unit>>()
+        if (item.online && (item.hasCoreUpdate || item.pluginUpdateCount > 0)) {
+            entries += "Обновить ядро / плагины" to { openSpeakerUpdateDialog(item) }
+        }
+        entries += getString(R.string.rename_local) to { showRenameDialog(item) }
+        entries += getString(R.string.open_in_browser) to {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.baseUrl)))
+        }
+        entries += getString(R.string.copy_url) to {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("YaJarvis", item.baseUrl))
+            Toast.makeText(this, R.string.url_copied, Toast.LENGTH_SHORT).show()
+        }
+        entries += getString(R.string.delete_from_list) to {
+            discovery.remove(item.id)
+            Toast.makeText(this, "Удалено: ${item.displayName}", Toast.LENGTH_SHORT).show()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(item.displayName)
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
+                entries[which].second()
             }
             .show()
     }

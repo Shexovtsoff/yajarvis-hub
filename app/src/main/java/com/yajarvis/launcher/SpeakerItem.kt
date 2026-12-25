@@ -13,10 +13,34 @@ data class SpeakerItem(
     val online: Boolean = true,
     val coreUpdateVersion: String = "",
     val pluginUpdateCount: Int = 0,
+    val hasSession: Boolean = false,
+    val musicPlaying: Boolean = false,
+    val musicPaused: Boolean = false,
+    val trackTitle: String = "",
+    val trackAuthor: String = "",
+    val timersRinging: Boolean = false,
+    val timersCount: Int = 0,
+    val nightMode: Boolean = false,
+    val lampAvailable: Boolean = false,
+    val lampOn: Boolean = false,
+    val talking: Boolean = false,
 ) {
     val baseUrl: String get() = "http://$ip:$port"
 
     val hasCoreUpdate: Boolean get() = coreUpdateVersion.isNotBlank()
+
+    val liveStatusLine: String?
+        get() = when {
+            timersRinging -> "Звенит будильник / таймер"
+            musicPlaying && trackTitle.isNotBlank() ->
+                if (trackAuthor.isNotBlank()) "♪ $trackTitle — $trackAuthor" else "♪ $trackTitle"
+            musicPlaying -> "♪ Играет музыка"
+            musicPaused && trackTitle.isNotBlank() ->
+                if (trackAuthor.isNotBlank()) "⏸ $trackTitle — $trackAuthor" else "⏸ $trackTitle"
+            talking -> "Идёт разговор"
+            timersCount > 0 -> "Таймеров: $timersCount"
+            else -> null
+        }
 
     val updateBadge: String?
         get() = when {

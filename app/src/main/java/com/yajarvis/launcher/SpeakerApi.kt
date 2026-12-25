@@ -1,15 +1,21 @@
 package com.yajarvis.launcher
 
 import android.webkit.CookieManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 data class PluginUpdate(
     val id: String,
     val name: String,
     val currentVersion: String,
     val latestVersion: String,
+    val source: String = "",
+    val expectedVersion: String = "",
 )
 
 data class SpeakerUpdateInfo(
@@ -17,9 +23,79 @@ data class SpeakerUpdateInfo(
     val pluginUpdates: List<PluginUpdate> = emptyList(),
 )
 
+data class SpeakerVolume(
+    val percent: Int,
+    val level: Int,
+    val fineSteps: Boolean? = null,
+)
+
+data class SpeakerQuickStatus(
+    val playing: Boolean = false,
+    val paused: Boolean = false,
+    val trackTitle: String = "",
+    val trackAuthor: String = "",
+    val musicSource: String = "",
+    val timersCount: Int = 0,
+    val timersRinging: Boolean = false,
+    val nightMode: Boolean = false,
+    val talking: Boolean = false,
+    val volume: Int = -1,
+)
+
+data class LampState(
+    val available: Boolean = false,
+    val activeLamp: String? = null,
+)
+
+data class MusicSnapshot(
+    val playing: Boolean = false,
+    val paused: Boolean = false,
+    val trackId: String = "",
+    val title: String = "",
+    val author: String = "",
+    val artUrl: String = "",
+    val fallbackArtUrl: String = "",
+    val source: String = "",
+    val sourceName: String = "",
+    val positionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val liked: Boolean = false,
+    val canLike: Boolean = false,
+)
+
+enum class ShareTargetKind {
+    YOUTUBE_VIDEO,
+    YOUTUBE_PLAYLIST,
+    YANDEX_TRACK,
+    YANDEX_ALBUM,
+    YANDEX_PLAYLIST,
+    GENERIC_URL,
+}
+
+data class ShareTarget(
+    val kind: ShareTargetKind,
+    val canonicalUrl: String,
+    val itemId: String = "",
+    val titleHint: String = "",
+    val sourceLabel: String = "",
+)
+
+sealed class ApiActionResult {
+    data class Ok(val message: String = "") : ApiActionResult()
+    data class Error(val message: String) : ApiActionResult()
+}
+
+sealed class VolumeSetResult {
+    data class Ok(val volume: SpeakerVolume) : VolumeSetResult()
+    data object Unauthorized : VolumeSetResult()
+    data object Error : VolumeSetResult()
+}
+
 object SpeakerApi {
     private const val TIMEOUT_MS = 2500
     private const val CATALOG_TIMEOUT_MS = 6000
+    private const val SHARE_TIMEOUT_MS = 15_000
+    private const val UPDATE_TIMEOUT_MS = 120_000
 
     /** Fast check to recognize a YaJarvis web panel during optional subnet scan or online ping. */
     fun probePanel(ip: String, port: Int): Boolean {
@@ -52,6 +128,591 @@ object SpeakerApi {
         val text = getJsonWithCookie(baseUrl, "/api/speaker/house", TIMEOUT_MS) ?: return null
         return runCatching {
             JSONObject(text).optString("name", "").trim().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    /**
+     * Fetches current speaker volume from GET /api/state using the saved WebView cookie.
+     */
+    fun fetchSpeakerVolume(baseUrl: String): SpeakerVolume? {
+        val text = getJsonWithCookie(baseUrl, "/api/state", TIMEOUT_MS) ?: return null
+        return parseSpeakerVolumeFromState(text)
+    }
+
+    internal fun parseSpeakerVolumeFromState(raw: String): SpeakerVolume? = runCatching {
+        val root = JSONObject(raw)
+        val speaker = root.optJSONObject("speaker") ?: return@runCatching null
+        val standalone = root.optJSONObject("standalone")
+        val fineSteps = if (standalone != null) {
+            val aliceRunning = standalone.optBoolean("alice_running", true)
+            val timersRinging = standalone.optBoolean("timers_ringing", false)
+            !aliceRunning && !timersRinging
+        } else {
+            false
+        }
+        val pct = speaker.optInt("volume_pct", -1)
+        if (pct in 0..100) {
+            return@runCatching SpeakerVolume(pct, ((pct + 5) / 10).coerceIn(0, 10), fineSteps)
+        }
+        val vol = speaker.optInt("volume", -1)
+        if (vol in 0..10) {
+            SpeakerVolume(vol * 10, vol, fineSteps)
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    /**
+     * Sets speaker volume via POST /api/speaker/volume with required X-Jarvis: 1 header and WebView cookie.
+     */
+    fun setSpeakerVolume(baseUrl: String, percent: Int, button: Boolean = true): VolumeSetResult {
+        val cookie = runCatching { CookieManager.getInstance().getCookie(baseUrl) }.getOrNull().orEmpty()
+        if (cookie.isBlank()) return VolumeSetResult.Unauthorized
+        val clamped = percent.coerceIn(0, 100)
+        return runCatching {
+            val payload = JSONObject()
+                .put("percent", clamped)
+                .put("button", button)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            val conn = (URL("$baseUrl/api/speaker/volume").openConnection() as HttpURLConnection).apply {
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Cookie", cookie)
+                setRequestProperty("X-Jarvis", "1")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setFixedLengthStreamingMode(payload.size)
+            }
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val body = runCatching {
+                (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+            }.getOrDefault("")
+            conn.disconnect()
+            when (code) {
+                401, 428 -> VolumeSetResult.Unauthorized
+                200 -> {
+                    val parsed = parseSpeakerVolumeResponse(body)
+                        ?: SpeakerVolume(clamped, ((clamped + 5) / 10).coerceIn(0, 10))
+                    VolumeSetResult.Ok(parsed)
+                }
+                else -> VolumeSetResult.Error
+            }
+        }.getOrDefault(VolumeSetResult.Error)
+    }
+
+    internal fun parseSpeakerVolumeResponse(raw: String): SpeakerVolume? = runCatching {
+        val obj = JSONObject(raw)
+        val pct = obj.optInt("percent", -1)
+        if (pct !in 0..100) return@runCatching null
+        val vol = obj.optInt("volume", ((pct + 5) / 10).coerceIn(0, 10)).coerceIn(0, 10)
+        SpeakerVolume(pct, vol)
+    }.getOrNull()
+
+    fun fetchQuickStatus(baseUrl: String): SpeakerQuickStatus? {
+        val text = getJsonWithCookie(baseUrl, "/api/ha/status", TIMEOUT_MS) ?: return null
+        return parseQuickStatusJson(text)
+    }
+
+    internal fun parseQuickStatusJson(raw: String): SpeakerQuickStatus? = runCatching {
+        val obj = JSONObject(raw)
+        val music = obj.optJSONObject("music")
+        SpeakerQuickStatus(
+            playing = music?.optBoolean("playing", false) == true,
+            paused = music?.optBoolean("paused", false) == true,
+            trackTitle = music?.optString("title", "").orEmpty().trim(),
+            trackAuthor = music?.optString("author", "").orEmpty().trim(),
+            musicSource = music?.optString("source", "").orEmpty().trim(),
+            timersCount = obj.optInt("timers_count", 0).coerceAtLeast(0),
+            timersRinging = obj.optBoolean("timers_ringing", false),
+            nightMode = obj.optBoolean("night_mode", false),
+            talking = obj.optBoolean("talking", false),
+            volume = obj.optInt("volume", -1),
+        )
+    }.getOrNull()
+
+    fun fetchLampState(baseUrl: String): LampState? {
+        val text = getJsonWithCookie(baseUrl, "/api/leds/lamp", TIMEOUT_MS) ?: return null
+        return parseLampStateJson(text)
+    }
+
+    internal fun parseLampStateJson(raw: String): LampState? = runCatching {
+        val obj = JSONObject(raw)
+        val lampRaw = if (obj.isNull("lamp")) null else obj.optString("lamp", "").trim().takeIf { it.isNotEmpty() }
+        LampState(
+            available = obj.optBoolean("available", false),
+            activeLamp = lampRaw,
+        )
+    }.getOrNull()
+
+    fun fetchMusicSnapshot(baseUrl: String): MusicSnapshot? {
+        val text = getJsonWithCookie(baseUrl, "/api/music", TIMEOUT_MS) ?: return null
+        return parseMusicSnapshotJson(text, baseUrl)
+    }
+
+    internal fun parseMusicSnapshotJson(raw: String, baseUrl: String): MusicSnapshot? = runCatching {
+        val obj = JSONObject(raw)
+        val track = obj.optJSONObject("track") ?: obj.optJSONObject("cur")
+        val coverKeys = arrayOf(
+            "Art", "art", "cover", "Cover", "coverUrl", "cover_url", "coverUri",
+            "Thumb", "thumb", "thumbnail", "artwork", "image",
+        )
+        fun pickFrom(sourceObj: JSONObject?, vararg keys: String): String {
+            if (sourceObj == null) return ""
+            for (k in keys) {
+                val v = sourceObj.optString(k, "").trim()
+                if (v.isNotEmpty()) return v
+            }
+            return ""
+        }
+        val trackId = pickFrom(track, "ID", "id")
+        val source = obj.optString("source", "").trim()
+        val primaryRaw = pickFrom(track, *coverKeys).ifBlank { pickFrom(obj, *coverKeys) }
+        val thumbRaw = pickFrom(track, "Thumb", "thumb", "thumbnail")
+        val artUrl: String
+        val fallbackArtUrl: String
+        if (primaryRaw.isNotEmpty()) {
+            artUrl = CoverArtLoader.normalizeArtUrl(primaryRaw, baseUrl)
+            val normThumb = CoverArtLoader.normalizeArtUrl(thumbRaw, baseUrl)
+            fallbackArtUrl = if (normThumb.isNotEmpty() && normThumb != artUrl) normThumb else ""
+        } else if (trackId.isNotEmpty() && (source.isEmpty() || source.equals("youtube", ignoreCase = true))) {
+            val encodedId = URLEncoder.encode(trackId, "UTF-8")
+            artUrl = "https://i.ytimg.com/vi/$encodedId/maxresdefault.jpg"
+            fallbackArtUrl = "https://i.ytimg.com/vi/$encodedId/mqdefault.jpg"
+        } else {
+            artUrl = ""
+            fallbackArtUrl = ""
+        }
+        val rawPos = obj.optDouble("pos", 0.0)
+        val posSec = if (rawPos.isFinite() && rawPos >= 0.0) rawPos else 0.0
+        val topDur = obj.optDouble("dur", Double.NaN)
+        val trackDur = track?.optDouble("Duration", track.optDouble("duration", Double.NaN)) ?: Double.NaN
+        val durSec = when {
+            topDur.isFinite() && topDur > 0.0 -> topDur
+            trackDur.isFinite() && trackDur > 0.0 -> trackDur
+            else -> 0.0
+        }
+        val isYoutube = source.isEmpty() || source.equals("youtube", ignoreCase = true)
+        val likedIdsArr = obj.optJSONArray("liked_ids")
+        var inLikedIds = false
+        if (trackId.isNotEmpty() && likedIdsArr != null) {
+            for (i in 0 until likedIdsArr.length()) {
+                if (likedIdsArr.optString(i, "").trim() == trackId) {
+                    inLikedIds = true
+                    break
+                }
+            }
+        }
+        val liked = obj.optBoolean("liked", false) || inLikedIds
+        val canLike = trackId.isNotEmpty() && (isYoutube || obj.optBoolean("can_like", false))
+        MusicSnapshot(
+            playing = obj.optBoolean("playing", false),
+            paused = obj.optBoolean("paused", false),
+            trackId = trackId,
+            title = pickFrom(track, "Title", "title"),
+            author = pickFrom(track, "Author", "author", "artist"),
+            artUrl = artUrl,
+            fallbackArtUrl = fallbackArtUrl,
+            source = source,
+            sourceName = obj.optString("source_name", "").trim(),
+            positionSec = posSec,
+            durationSec = durSec,
+            liked = liked,
+            canLike = canLike,
+        )
+    }.getOrNull()
+
+    fun setTrackLike(baseUrl: String, snap: MusicSnapshot, liked: Boolean): ApiActionResult {
+        if (snap.trackId.isBlank()) return ApiActionResult.Error("Трек не выбран")
+        val isYoutube = snap.source.isEmpty() || snap.source.equals("youtube", ignoreCase = true)
+        return if (isYoutube) {
+            val payload = JSONObject()
+                .put("id", snap.trackId)
+                .put("liked", liked)
+                .put("title", snap.title)
+                .put("author", snap.author)
+                .toString()
+            simplePostResult(baseUrl, "/api/youtube/like", payload, "Не удалось обновить лайк")
+        } else {
+            val payload = JSONObject()
+                .put("action", if (liked) "like" else "unlike")
+                .put("source", snap.source)
+                .put("id", snap.trackId)
+                .put("title", snap.title)
+                .put("author", snap.author)
+                .toString()
+            simplePostResult(baseUrl, "/api/music", payload, "Не удалось обновить лайк")
+        }
+    }
+
+    fun sendMusicAction(baseUrl: String, action: String, sec: Double? = null): ApiActionResult {
+        val payload = JSONObject().put("action", action)
+        if (sec != null && sec.isFinite() && sec >= 0.0) {
+            payload.put("sec", sec)
+        }
+        return simplePostResult(baseUrl, "/api/music", payload.toString(), "Не удалось управлять музыкой")
+    }
+
+    internal fun parseShareText(rawText: String, subjectHint: String = ""): ShareTarget? {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return null
+        val urlMatch = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(trimmed)
+        val rawUrl = urlMatch?.value?.trimEnd('.', ',', ';', ')', ']', '>', '!', '?')
+            ?: run {
+                val bareHost = Regex(
+                    """(?:youtu\.be|youtube\.com|music\.youtube\.com|music\.yandex\.[a-z.]+)/[^\s<>"']+""",
+                    RegexOption.IGNORE_CASE,
+                ).find(trimmed)?.value?.trimEnd('.', ',', ';', ')', ']')
+                if (bareHost != null) "https://$bareHost" else return null
+            }
+        val parsedUri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+        val scheme = parsedUri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return null
+        val host = parsedUri.host?.lowercase().orEmpty()
+        if (host.isEmpty()) return null
+
+        val extractedHint = subjectHint.trim().ifBlank {
+            urlMatch?.let { m ->
+                trimmed.removeRange(m.range).replace(Regex("""\s+"""), " ").trim(' ', '-', '—', '|', ':', '\n', '\r')
+            }.orEmpty().take(120)
+        }
+
+        val rawPath = parsedUri.path.orEmpty()
+        val segs = rawPath.split('/').filter { it.isNotBlank() }
+        fun queryParam(name: String): String? {
+            val q = parsedUri.rawQuery ?: return null
+            for (pair in q.split('&')) {
+                val idx = pair.indexOf('=')
+                val k = if (idx >= 0) pair.substring(0, idx) else pair
+                if (k == name) {
+                    val v = if (idx >= 0) pair.substring(idx + 1) else ""
+                    return runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
+                }
+            }
+            return null
+        }
+
+        if (host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")) {
+            val isMusic = host == "music.youtube.com"
+            val labelPrefix = if (isMusic) "YouTube Music" else "YouTube"
+            if (host == "youtu.be") {
+                val id = segs.firstOrNull().orEmpty()
+                if (isValidYtId(id)) {
+                    return ShareTarget(
+                        kind = ShareTargetKind.YOUTUBE_VIDEO,
+                        canonicalUrl = "https://www.youtube.com/watch?v=$id",
+                        itemId = id,
+                        titleHint = extractedHint,
+                        sourceLabel = "$labelPrefix · трек / видео",
+                    )
+                }
+            }
+            val path = rawPath.trim('/')
+            val vid = when {
+                path == "watch" -> queryParam("v")?.takeIf { isValidYtId(it) }
+                segs.size >= 2 && segs[0] in setOf("shorts", "live", "embed") && isValidYtId(segs[1]) -> segs[1]
+                else -> null
+            }
+            if (vid != null) {
+                val prefix = if (isMusic) "https://music.youtube.com/watch?v=" else "https://www.youtube.com/watch?v="
+                return ShareTarget(
+                    kind = ShareTargetKind.YOUTUBE_VIDEO,
+                    canonicalUrl = "$prefix$vid",
+                    itemId = vid,
+                    titleHint = extractedHint,
+                    sourceLabel = "$labelPrefix · трек / видео",
+                )
+            }
+            if (path == "playlist" || path == "watch") {
+                val pid = queryParam("list")?.takeIf { isValidYtPlaylistId(it) }
+                if (pid != null) {
+                    val prefix = if (isMusic) "https://music.youtube.com/playlist?list=" else "https://www.youtube.com/playlist?list="
+                    return ShareTarget(
+                        kind = ShareTargetKind.YOUTUBE_PLAYLIST,
+                        canonicalUrl = "$prefix$pid",
+                        itemId = pid,
+                        titleHint = extractedHint,
+                        sourceLabel = "$labelPrefix · плейлист",
+                    )
+                }
+            }
+            return ShareTarget(
+                kind = ShareTargetKind.GENERIC_URL,
+                canonicalUrl = rawUrl,
+                titleHint = extractedHint,
+                sourceLabel = labelPrefix,
+            )
+        }
+
+        if (host.startsWith("music.yandex.") && host.length > "music.yandex.".length) {
+            return when {
+                segs.size >= 4 && segs[0] == "album" && segs[2] == "track" &&
+                    segs[1].all(Char::isDigit) && segs[3].all(Char::isDigit) -> {
+                    ShareTarget(
+                        kind = ShareTargetKind.YANDEX_TRACK,
+                        canonicalUrl = "https://music.yandex.ru/album/${segs[1]}/track/${segs[3]}",
+                        itemId = segs[3],
+                        titleHint = extractedHint,
+                        sourceLabel = "Яндекс Музыка · трек",
+                    )
+                }
+                segs.size >= 2 && segs[0] == "track" && segs[1].all(Char::isDigit) -> {
+                    ShareTarget(
+                        kind = ShareTargetKind.YANDEX_TRACK,
+                        canonicalUrl = "https://music.yandex.ru/track/${segs[1]}",
+                        itemId = segs[1],
+                        titleHint = extractedHint,
+                        sourceLabel = "Яндекс Музыка · трек",
+                    )
+                }
+                segs.size >= 2 && segs[0] == "album" && segs[1].all(Char::isDigit) -> {
+                    ShareTarget(
+                        kind = ShareTargetKind.YANDEX_ALBUM,
+                        canonicalUrl = "https://music.yandex.ru/album/${segs[1]}",
+                        itemId = segs[1],
+                        titleHint = extractedHint,
+                        sourceLabel = "Яндекс Музыка · альбом",
+                    )
+                }
+                segs.size >= 4 && segs[0] == "users" && segs[2] == "playlists" && segs[3].all(Char::isDigit) -> {
+                    ShareTarget(
+                        kind = ShareTargetKind.YANDEX_PLAYLIST,
+                        canonicalUrl = "https://music.yandex.ru/users/${segs[1]}/playlists/${segs[3]}",
+                        titleHint = extractedHint,
+                        sourceLabel = "Яндекс Музыка · плейлист",
+                    )
+                }
+                segs.size >= 2 && segs[0] == "playlists" -> {
+                    ShareTarget(
+                        kind = ShareTargetKind.YANDEX_PLAYLIST,
+                        canonicalUrl = "https://music.yandex.ru/playlists/${segs[1]}",
+                        titleHint = extractedHint,
+                        sourceLabel = "Яндекс Музыка · плейлист",
+                    )
+                }
+                else -> ShareTarget(
+                    kind = ShareTargetKind.GENERIC_URL,
+                    canonicalUrl = rawUrl,
+                    titleHint = extractedHint,
+                    sourceLabel = "Яндекс Музыка",
+                )
+            }
+        }
+
+        return ShareTarget(
+            kind = ShareTargetKind.GENERIC_URL,
+            canonicalUrl = rawUrl,
+            titleHint = extractedHint,
+            sourceLabel = host,
+        )
+    }
+
+    private fun isValidYtId(id: String): Boolean =
+        id.length == 11 &&
+            id.all { it.isLetterOrDigit() || it == '-' || it == '_' } &&
+            !id.all(Char::isDigit)
+
+    private fun isValidYtPlaylistId(id: String): Boolean =
+        id.length in 2..128 && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    internal fun buildShareMusicPayload(target: ShareTarget, enqueue: Boolean): String {
+        val obj = JSONObject()
+        when (target.kind) {
+            ShareTargetKind.YOUTUBE_VIDEO -> {
+                if (enqueue) {
+                    obj.put("action", "queue")
+                        .put("source", "youtube")
+                        .put("id", target.itemId)
+                        .put("query", target.canonicalUrl)
+                        .put("title", target.titleHint)
+                } else {
+                    obj.put("action", "id")
+                        .put("source", "youtube")
+                        .put("query", target.itemId)
+                        .put("title", target.titleHint)
+                }
+            }
+            ShareTargetKind.YOUTUBE_PLAYLIST -> {
+                obj.put("action", "playlist")
+                    .put("source", "youtube")
+                    .put("id", target.itemId)
+                    .put("queue", enqueue)
+            }
+            ShareTargetKind.YANDEX_TRACK -> {
+                if (enqueue) {
+                    obj.put("action", "queue")
+                        .put("source", "yandex-music")
+                        .put("id", target.itemId)
+                        .put("query", target.canonicalUrl)
+                        .put("title", target.titleHint)
+                } else {
+                    obj.put("action", "id")
+                        .put("source", "yandex-music")
+                        .put("query", target.itemId)
+                        .put("title", target.titleHint)
+                }
+            }
+            ShareTargetKind.YANDEX_ALBUM -> {
+                obj.put("action", "album")
+                    .put("source", "yandex-music")
+                    .put("id", target.itemId)
+                    .put("queue", enqueue)
+            }
+            ShareTargetKind.YANDEX_PLAYLIST -> {
+                obj.put("action", if (enqueue) "queue" else "play")
+                    .put("source", "yandex-music")
+                    .put("query", target.canonicalUrl)
+            }
+            ShareTargetKind.GENERIC_URL -> {
+                obj.put("action", if (enqueue) "queue" else "play")
+                    .put("query", target.canonicalUrl)
+            }
+        }
+        return obj.toString()
+    }
+
+    fun playSharedTarget(baseUrl: String, target: ShareTarget, enqueue: Boolean = false): ApiActionResult {
+        val payload = buildShareMusicPayload(target, enqueue)
+        val resp = postJsonWithCookie(baseUrl, "/api/music", payload, SHARE_TIMEOUT_MS)
+            ?: return ApiActionResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return when {
+            code in 200..299 -> ApiActionResult.Ok()
+            code == 401 || code == 428 -> ApiActionResult.Error("Войдите в веб-панель колонки")
+            else -> ApiActionResult.Error(extractServerError(body, "Не удалось запустить ссылку (HTTP $code)"))
+        }
+    }
+
+    fun sendStop(baseUrl: String): ApiActionResult =
+        simplePostResult(baseUrl, "/api/stop", "{}", "Не удалось остановить колонку")
+
+    fun dismissTimers(baseUrl: String): ApiActionResult =
+        simplePostResult(baseUrl, "/api/timers/dismiss", "{}", "Не удалось выключить таймер")
+
+    fun setNightMode(baseUrl: String, enabled: Boolean): ApiActionResult {
+        val payload = JSONObject().put("action", "night").put("enabled", enabled).toString()
+        return simplePostResult(baseUrl, "/api/ha/action", payload, "Не удалось переключить ночной режим")
+    }
+
+    fun setLamp(baseUrl: String, lamp: String): ApiActionResult {
+        val payload = JSONObject().put("lamp", lamp).toString()
+        return simplePostResult(baseUrl, "/api/leds/lamp", payload, "Не удалось переключить подсветку")
+    }
+
+    fun installCoreUpdate(baseUrl: String): ApiActionResult {
+        val resp = postJsonWithCookie(baseUrl, "/api/update/install", "{}", UPDATE_TIMEOUT_MS)
+            ?: return ApiActionResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return if (code in 200..299) {
+            ApiActionResult.Ok("Обновление ядра запущено — колонка перезапустится")
+        } else {
+            ApiActionResult.Error(extractServerError(body, "Не удалось обновить ядро (HTTP $code)"))
+        }
+    }
+
+    internal fun buildPluginUpdateAllPayload(updates: List<PluginUpdate>): String {
+        val arr = JSONArray()
+        for (p in updates) {
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("repo", p.source)
+                    .put("expected_version", p.expectedVersion)
+                    .put("update", true)
+            )
+        }
+        return arr.toString()
+    }
+
+    internal fun parsePluginUpdateAllResponse(raw: String, updates: List<PluginUpdate>): ApiActionResult = runCatching {
+        val obj = JSONObject(raw)
+        val updatedCount = obj.optJSONArray("updated")?.length() ?: 0
+        val errorsArr = obj.optJSONArray("errors")
+        val rebootFrom = if (obj.isNull("reboot_from")) "" else obj.optString("reboot_from", "").trim()
+        val summary = buildString {
+            append("Обновлено плагинов: $updatedCount")
+            if (rebootFrom.isNotEmpty()) append(". Колонка перезагружается")
+        }
+        if (errorsArr != null && errorsArr.length() > 0) {
+            val errs = mutableListOf<String>()
+            for (i in 0 until errorsArr.length()) {
+                val e = errorsArr.optJSONObject(i) ?: continue
+                val id = e.optString("id", "").trim()
+                val label = updates.find { it.id == id }?.name ?: id
+                val msg = e.optString("error", "ошибка").trim()
+                errs += "$label: $msg"
+            }
+            ApiActionResult.Error("$summary. ${errs.joinToString(". ")}")
+        } else {
+            ApiActionResult.Ok(if (updatedCount > 0) summary else "Плагины уже актуальны")
+        }
+    }.getOrElse { ApiActionResult.Error("Не удалось разобрать ответ обновления плагинов") }
+
+    fun updateAllPlugins(baseUrl: String, updates: List<PluginUpdate>): ApiActionResult {
+        if (updates.isEmpty()) return ApiActionResult.Ok("Плагины уже актуальны")
+        val payload = buildPluginUpdateAllPayload(updates)
+        val resp = postJsonWithCookie(baseUrl, "/api/plugins/update-all", payload, UPDATE_TIMEOUT_MS)
+            ?: return ApiActionResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return if (code in 200..299) {
+            parsePluginUpdateAllResponse(body, updates)
+        } else {
+            ApiActionResult.Error(extractServerError(body, "Не удалось обновить плагины (HTTP $code)"))
+        }
+    }
+
+    private fun simplePostResult(baseUrl: String, path: String, payload: String, fallbackError: String): ApiActionResult {
+        val resp = postJsonWithCookie(baseUrl, path, payload, TIMEOUT_MS)
+            ?: return ApiActionResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return when {
+            code in 200..299 -> ApiActionResult.Ok()
+            code == 401 || code == 428 -> ApiActionResult.Error("Войдите в веб-панель колонки")
+            else -> ApiActionResult.Error(extractServerError(body, "$fallbackError (HTTP $code)"))
+        }
+    }
+
+    private fun extractServerError(raw: String, fallback: String): String =
+        runCatching { JSONObject(raw).optString("error", "").trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: fallback
+
+    private fun postJsonWithCookie(
+        baseUrl: String,
+        path: String,
+        jsonBody: String,
+        readTimeoutMs: Int = TIMEOUT_MS,
+    ): Pair<Int, String>? {
+        val cookie = runCatching { CookieManager.getInstance().getCookie(baseUrl) }.getOrNull().orEmpty()
+        if (cookie.isBlank()) return null
+        return runCatching {
+            val payload = jsonBody.toByteArray(Charsets.UTF_8)
+            val conn = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
+                connectTimeout = TIMEOUT_MS
+                readTimeout = readTimeoutMs
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Cookie", cookie)
+                setRequestProperty("X-Jarvis", "1")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setFixedLengthStreamingMode(payload.size)
+            }
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val body = runCatching {
+                (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+            }.getOrDefault("")
+            conn.disconnect()
+            code to body
         }.getOrNull()
     }
 
@@ -137,6 +798,8 @@ object SpeakerApi {
                         name = p.optString("name", "").trim().ifBlank { id },
                         currentVersion = curVer,
                         latestVersion = latest.removePrefix("v"),
+                        source = p.optString("source", "").trim(),
+                        expectedVersion = cat.optString("version", "").trim(),
                     )
                 }
             }

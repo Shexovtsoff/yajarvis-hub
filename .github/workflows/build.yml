@@ -28,13 +28,27 @@ jobs:
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Build APK
+        env:
+          YJ_KEYSTORE_BASE64: ${{ secrets.YJ_KEYSTORE_BASE64 }}
+          YJ_KEYSTORE_PASSWORD: ${{ secrets.YJ_KEYSTORE_PASSWORD }}
+          YJ_KEY_ALIAS: ${{ secrets.YJ_KEY_ALIAS }}
+          YJ_KEY_PASSWORD: ${{ secrets.YJ_KEY_PASSWORD }}
         run: |
-          gradle assembleDebug --no-daemon
           mkdir -p dist
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/yajarvis-hub-${GITHUB_REF_NAME}.apk"
+          if [[ -n "${YJ_KEYSTORE_BASE64}" && -n "${YJ_KEYSTORE_PASSWORD}" && -n "${YJ_KEY_ALIAS}" && -n "${YJ_KEY_PASSWORD}" ]]; then
+            echo "${YJ_KEYSTORE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/yajarvis-release.jks"
+            export YJ_KEYSTORE_PATH="${RUNNER_TEMP}/yajarvis-release.jks"
+            gradle assembleRelease --no-daemon
+            APK_SRC="app/build/outputs/apk/release/app-release.apk"
           else
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/yajarvis-hub.apk"
+            echo "::warning::Signing secrets not configured; falling back to unsigned/debug APK."
+            gradle assembleDebug --no-daemon
+            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            cp "${APK_SRC}" "dist/yajarvis-hub-${GITHUB_REF_NAME}.apk"
+          else
+            cp "${APK_SRC}" "dist/yajarvis-hub.apk"
           fi
 
       - name: Upload APK artifact
@@ -47,4 +61,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: YaJarvis Hub ${{ github.ref_name }}
+          generate_release_notes: true
           files: dist/*.apk
