@@ -24,22 +24,29 @@ data class SpeakerItem(
     val lampAvailable: Boolean = false,
     val lampOn: Boolean = false,
     val talking: Boolean = false,
+    val outputsAvailable: Boolean = false,
+    val outputsMultiActive: Boolean = false,
+    val outputsLabel: String = "",
 ) {
     val baseUrl: String get() = "http://$ip:$port"
 
     val hasCoreUpdate: Boolean get() = coreUpdateVersion.isNotBlank()
 
     val liveStatusLine: String?
-        get() = when {
-            timersRinging -> "Звенит будильник / таймер"
-            musicPlaying && trackTitle.isNotBlank() ->
-                if (trackAuthor.isNotBlank()) "♪ $trackTitle — $trackAuthor" else "♪ $trackTitle"
-            musicPlaying -> "♪ Играет музыка"
-            musicPaused && trackTitle.isNotBlank() ->
-                if (trackAuthor.isNotBlank()) "⏸ $trackTitle — $trackAuthor" else "⏸ $trackTitle"
-            talking -> "Идёт разговор"
-            timersCount > 0 -> "Таймеров: $timersCount"
-            else -> null
+        get() {
+            val routeSuffix = if (outputsMultiActive && outputsLabel.isNotBlank()) " · $outputsLabel" else ""
+            return when {
+                timersRinging -> "Звенит будильник / таймер"
+                musicPlaying && trackTitle.isNotBlank() ->
+                    (if (trackAuthor.isNotBlank()) "♪ $trackTitle — $trackAuthor" else "♪ $trackTitle") + routeSuffix
+                musicPlaying -> "♪ Играет музыка$routeSuffix"
+                musicPaused && trackTitle.isNotBlank() ->
+                    (if (trackAuthor.isNotBlank()) "⏸ $trackTitle — $trackAuthor" else "⏸ $trackTitle") + routeSuffix
+                talking -> "Идёт разговор"
+                timersCount > 0 -> "Таймеров: $timersCount"
+                outputsMultiActive && outputsLabel.isNotBlank() -> outputsLabel
+                else -> null
+            }
         }
 
     val updateBadge: String?

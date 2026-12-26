@@ -63,6 +63,62 @@ data class MusicSnapshot(
     val canLike: Boolean = false,
 )
 
+data class OutputDeviceItem(
+    val id: String,
+    val kind: String,
+    val group: String,
+    val houseId: String = "",
+    val nodeId: String = "",
+    val label: String,
+    val sub: String = "",
+    val online: Boolean = false,
+    val active: Boolean = false,
+    val channel: String = "",
+)
+
+data class OutputsSnapshot(
+    val available: Boolean,
+    val hasVirtual: Boolean,
+    val hasExtra: Boolean,
+    val localName: String,
+    val activeIds: List<String>,
+    val activeLabel: String,
+    val allActive: Boolean,
+    val onlineCount: Int,
+    val stereoSide: String,
+    val stereoPartnerId: String,
+    val isFollower: Boolean,
+    val leadName: String,
+    val syncVolume: Boolean,
+    val canStereo: Boolean,
+    val outputs: List<OutputDeviceItem>,
+) {
+    val canShowPicker: Boolean
+        get() = available && onlineCount >= 2 && !isFollower
+
+    val hasNonLocalRouting: Boolean
+        get() = isFollower ||
+            stereoSide == "left" ||
+            stereoSide == "right" ||
+            activeIds.size > 1 ||
+            (activeIds.isNotEmpty() && !activeIds.contains("station"))
+
+    val displayRouteLabel: String
+        get() = if (isFollower) "Ведомая · ${leadName.ifBlank { "пара" }}" else activeLabel
+}
+
+sealed class OutputsFetchResult {
+    data class Supported(val snapshot: OutputsSnapshot) : OutputsFetchResult()
+    data object Unsupported : OutputsFetchResult()
+    data object Unauthorized : OutputsFetchResult()
+    data class Error(val message: String) : OutputsFetchResult()
+}
+
+sealed class OutputsCommandResult {
+    data class Ok(val snapshot: OutputsSnapshot) : OutputsCommandResult()
+    data class Error(val message: String) : OutputsCommandResult()
+}
+
 enum class ShareTargetKind {
     YOUTUBE_VIDEO,
     YOUTUBE_PLAYLIST,
@@ -94,6 +150,8 @@ sealed class VolumeSetResult {
 object SpeakerApi {
     private const val TIMEOUT_MS = 2500
     private const val CATALOG_TIMEOUT_MS = 6000
+    private const val OUTPUT_CMD_TIMEOUT_MS = 8000
+    private const val CHECK_AUDIO_TIMEOUT_MS = 10_000
     private const val SHARE_TIMEOUT_MS = 15_000
     private const val UPDATE_TIMEOUT_MS = 120_000
 
@@ -120,6 +178,29 @@ object SpeakerApi {
                 (code == 200 && body.contains("\"name\"") && body.contains("\"linked\""))
         }.getOrDefault(false)
     }
+
+    /**
+     * Fetches current core version from unauthenticated GET /healthz (fast, 1.5s timeout).
+     */
+    fun fetchHealthVersion(baseUrl: String): String? = runCatching {
+        val conn = (URL("$baseUrl/healthz").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 1500
+            readTimeout = 1500
+            requestMethod = "GET"
+        }
+        val code = conn.responseCode
+        if (code != 200) {
+            conn.disconnect()
+            return@runCatching null
+        }
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        parseHealthVersionJson(text)
+    }.getOrNull()
+
+    internal fun parseHealthVersionJson(raw: String): String? = runCatching {
+        optNullableString(JSONObject(raw), "version").takeIf { it.isNotEmpty() }
+    }.getOrNull()
 
     /**
      * Fetches the speaker's custom name from GET /api/speaker/house using the saved WebView cookie.
@@ -204,6 +285,29 @@ object SpeakerApi {
                 else -> VolumeSetResult.Error
             }
         }.getOrDefault(VolumeSetResult.Error)
+    }
+
+    /**
+     * Sets volume on primaryBaseUrl and, when syncAll is enabled, mirrors the same percentage
+     * to every other saved speaker regardless of stereo pair membership (best-effort).
+     */
+    fun setVolumeWithOptionalSync(
+        primaryBaseUrl: String,
+        percent: Int,
+        syncAll: Boolean,
+        allSpeakers: List<SpeakerItem>,
+        button: Boolean = true,
+    ): VolumeSetResult {
+        val primaryResult = setSpeakerVolume(primaryBaseUrl, percent, button)
+        if (syncAll) {
+            val targetPct = if (primaryResult is VolumeSetResult.Ok) primaryResult.volume.percent else percent
+            for (sp in allSpeakers) {
+                if (sp.baseUrl != primaryBaseUrl) {
+                    setSpeakerVolume(sp.baseUrl, targetPct, button)
+                }
+            }
+        }
+        return primaryResult
     }
 
     internal fun parseSpeakerVolumeResponse(raw: String): SpeakerVolume? = runCatching {
@@ -356,6 +460,161 @@ object SpeakerApi {
             payload.put("sec", sec)
         }
         return simplePostResult(baseUrl, "/api/music", payload.toString(), "Не удалось управлять музыкой")
+    }
+
+    private fun optNullableString(obj: JSONObject, key: String): String =
+        if (obj.isNull(key)) "" else obj.optString(key, "").trim()
+
+    internal fun parseOutputsSnapshotJson(raw: String): OutputsSnapshot? = runCatching {
+        val obj = JSONObject(raw)
+        if (!obj.has("available") || !obj.has("outputs")) return@runCatching null
+        val outputsArr = obj.optJSONArray("outputs") ?: return@runCatching null
+        val parsedOutputs = mutableListOf<OutputDeviceItem>()
+        for (i in 0 until outputsArr.length()) {
+            val o = outputsArr.optJSONObject(i) ?: continue
+            val id = optNullableString(o, "id")
+            if (id.isEmpty()) continue
+            val kind = optNullableString(o, "kind")
+            val group = optNullableString(o, "group").ifBlank {
+                if (kind == "node") "virtual" else "physical"
+            }
+            val online = o.optBoolean("online", false)
+            // Defense in depth: never expose offline virtual speakers in the picker.
+            if ((group == "virtual" || kind == "node") && !online) continue
+            parsedOutputs += OutputDeviceItem(
+                id = id,
+                kind = kind,
+                group = group,
+                houseId = optNullableString(o, "house_id"),
+                nodeId = optNullableString(o, "node_id"),
+                label = optNullableString(o, "label").ifBlank { id },
+                sub = optNullableString(o, "sub"),
+                online = online,
+                active = o.optBoolean("active", false),
+                channel = optNullableString(o, "channel"),
+            )
+        }
+        val activeIdsArr = obj.optJSONArray("active_ids")
+        val activeIds = mutableListOf<String>()
+        if (activeIdsArr != null) {
+            for (i in 0 until activeIdsArr.length()) {
+                val item = activeIdsArr.optString(i, "").trim()
+                if (item.isNotEmpty() && item != "null") activeIds += item
+            }
+        }
+        val localName = optNullableString(obj, "local_name").ifBlank { "Колонка" }
+        val activeLabel = optNullableString(obj, "active_label").ifBlank { localName }
+        val stereoSide = optNullableString(obj, "stereo_side").ifBlank { "off" }
+        val stereoPartnerId = optNullableString(obj, "stereo_partner_id")
+        val isFollower = obj.optBoolean("is_follower", false)
+        val leadName = optNullableString(obj, "lead_name")
+        val syncVolume = obj.optBoolean("sync_volume", false)
+        val onlineCount = parsedOutputs.count { it.online }
+        val canStereo = if (obj.has("can_stereo")) {
+            obj.optBoolean("can_stereo", false)
+        } else {
+            !isFollower && parsedOutputs.any { it.kind == "house" && it.online }
+        }
+        val hasVirtual = parsedOutputs.any { it.group == "virtual" }
+        OutputsSnapshot(
+            available = obj.optBoolean("available", false),
+            hasVirtual = hasVirtual,
+            hasExtra = obj.optBoolean("has_extra", onlineCount >= 2),
+            localName = localName,
+            activeIds = activeIds,
+            activeLabel = activeLabel,
+            allActive = obj.optBoolean("all_active", false),
+            onlineCount = onlineCount,
+            stereoSide = stereoSide,
+            stereoPartnerId = stereoPartnerId,
+            isFollower = isFollower,
+            leadName = leadName,
+            syncVolume = syncVolume,
+            canStereo = canStereo,
+            outputs = parsedOutputs,
+        )
+    }.getOrNull()
+
+    fun fetchOutputsSnapshot(baseUrl: String): OutputsFetchResult {
+        val cookie = runCatching { CookieManager.getInstance().getCookie(baseUrl) }.getOrNull().orEmpty()
+        if (cookie.isBlank()) return OutputsFetchResult.Unauthorized
+        return try {
+            val conn = (URL("$baseUrl/api/audio-bridge/outputs").openConnection() as HttpURLConnection).apply {
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                requestMethod = "GET"
+                setRequestProperty("Cookie", cookie)
+            }
+            val code = conn.responseCode
+            val body = runCatching {
+                (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+            }.getOrDefault("")
+            conn.disconnect()
+            when (code) {
+                200 -> parseOutputsSnapshotJson(body)
+                    ?.let { OutputsFetchResult.Supported(it) }
+                    ?: OutputsFetchResult.Unsupported
+                404, 405, 501 -> OutputsFetchResult.Unsupported
+                401, 428 -> OutputsFetchResult.Unauthorized
+                else -> OutputsFetchResult.Error("HTTP $code")
+            }
+        } catch (_: Throwable) {
+            OutputsFetchResult.Error("Колонка недоступна")
+        }
+    }
+
+    internal fun buildOutputTogglePayload(id: String): String =
+        JSONObject().put("toggle", id).toString()
+
+    internal fun buildOutputAllPayload(): String =
+        JSONObject().put("target", "all").toString()
+
+    internal fun buildOutputStereoPayload(partnerId: String, side: String): String =
+        JSONObject().put(
+            "stereo",
+            JSONObject()
+                .put("partner_id", if (side == "off") "" else partnerId)
+                .put("side", side),
+        ).toString()
+
+    internal fun buildOutputSyncVolumePayload(enabled: Boolean): String =
+        JSONObject().put("sync_volume", enabled).toString()
+
+    internal fun buildOutputLeaveFollowerPayload(): String =
+        JSONObject().put("leave_follower", true).toString()
+
+    fun sendOutputCommand(baseUrl: String, payloadJson: String): OutputsCommandResult {
+        val resp = postJsonWithCookie(baseUrl, "/api/audio-bridge/output", payloadJson, OUTPUT_CMD_TIMEOUT_MS)
+            ?: return OutputsCommandResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return when {
+            code in 200..299 -> parseOutputsSnapshotJson(body)
+                ?.let { OutputsCommandResult.Ok(it) }
+                ?: OutputsCommandResult.Error("Некорректный ответ колонки")
+            code == 401 || code == 428 -> OutputsCommandResult.Error("Войдите в веб-панель колонки")
+            else -> OutputsCommandResult.Error(extractServerError(body, "Не удалось переключить устройство (HTTP $code)"))
+        }
+    }
+
+    fun checkStereoChannels(baseUrl: String, partnerId: String): ApiActionResult {
+        val payload = JSONObject()
+            .put("op", "check_audio")
+            .put("id", partnerId)
+            .toString()
+        val resp = postJsonWithCookie(baseUrl, "/api/speaker/house", payload, CHECK_AUDIO_TIMEOUT_MS)
+            ?: return ApiActionResult.Error("Нет сессии входа или колонка недоступна")
+        val (code, body) = resp
+        return when {
+            code in 200..299 -> {
+                val answer = runCatching { optNullableString(JSONObject(body), "answer") }.getOrDefault("")
+                ApiActionResult.Ok(answer.ifBlank { "Проверка каналов выполнена" })
+            }
+            code == 401 || code == 428 -> ApiActionResult.Error("Войдите в веб-панель колонки")
+            else -> ApiActionResult.Error(extractServerError(body, "Не удалось проверить каналы (HTTP $code)"))
+        }
     }
 
     internal fun parseShareText(rawText: String, subjectHint: String = ""): ShareTarget? {

@@ -1,6 +1,7 @@
 package com.yajarvis.launcher
 
 import android.app.Activity
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.VolumeProvider
@@ -31,6 +32,8 @@ class RemoteVolumeController(
     private val onUnauthorized: () -> Unit,
 ) {
     private var currentTitle: String = initialTitle.ifBlank { "YaJarvis" }
+    private val uiToken: Int = System.identityHashCode(this)
+    private var started: Boolean = false
     private var mediaSession: MediaSession? = null
     private var mediaController: MediaController? = null
     private var debounceJob: Job? = null
@@ -73,6 +76,9 @@ class RemoteVolumeController(
     }
 
     fun start() {
+        // Detach MediaPlaybackService's remote volume slider synchronously before attaching ours.
+        MediaPlaybackService.onSpeakerUiResumed(uiToken)
+        started = true
         val session = mediaSession ?: MediaSession(activity, SESSION_TAG).also { created ->
             created.setCallback(object : MediaSession.Callback() {})
             created.setPlaybackToRemote(volumeProvider)
@@ -103,13 +109,28 @@ class RemoteVolumeController(
         localWriteInFlight = false
         activity.mediaController = null
         mediaController = null
-        mediaSession?.isActive = false
+        // Transition to STOPPED + local playback before releasing so SystemUI drops the slider immediately.
+        mediaSession?.let { session ->
+            runCatching {
+                session.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_STOPPED, 0L, 0f)
+                        .build()
+                )
+                session.setPlaybackToLocal(LOCAL_MEDIA_ATTRS)
+                session.isActive = false
+                session.release()
+            }
+        }
+        mediaSession = null
+        if (started) {
+            started = false
+            MediaPlaybackService.onSpeakerUiPaused(uiToken)
+        }
     }
 
     fun release() {
         stop()
-        mediaSession?.release()
-        mediaSession = null
     }
 
     fun updateTitle(title: String) {
@@ -239,7 +260,10 @@ class RemoteVolumeController(
         debounceJob?.cancel()
         debounceJob = scope.launch(Dispatchers.IO) {
             delay(DEBOUNCE_MS)
-            when (val result = SpeakerApi.setSpeakerVolume(baseUrl, targetPercent, button = true)) {
+            val store = SecretStore(activity)
+            val syncAll = store.syncAllVolumeEnabled
+            val allSpeakers = if (syncAll) store.loadSavedSpeakers() else emptyList()
+            when (val result = SpeakerApi.setVolumeWithOptionalSync(baseUrl, targetPercent, syncAll, allSpeakers, button = true)) {
                 is VolumeSetResult.Ok -> {
                     val serverPct = result.volume.percent
                     val serverRoundedOddFine =
@@ -248,7 +272,7 @@ class RemoteVolumeController(
                         var finalPct = serverPct
                         if (direction < 0 && serverPct == prevPercent && prevPercent >= 10) {
                             val fallbackPct = (prevPercent - 10).coerceAtLeast(0)
-                            val fallback = SpeakerApi.setSpeakerVolume(baseUrl, fallbackPct, button = true)
+                            val fallback = SpeakerApi.setVolumeWithOptionalSync(baseUrl, fallbackPct, syncAll, allSpeakers, button = true)
                             if (fallback is VolumeSetResult.Ok) {
                                 finalPct = fallback.volume.percent
                             }
@@ -304,6 +328,13 @@ class RemoteVolumeController(
         private const val EXTERNAL_SYNC_FRESH_MS = 2500L
         private const val UNAUTHORIZED_THROTTLE_MS = 5000L
         private const val SESSION_TAG = "YaJarvisSpeakerVolume"
+
+        private val LOCAL_MEDIA_ATTRS: AudioAttributes by lazy {
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+        }
 
         internal fun maxStepsFor(fineSteps: Boolean): Int =
             if (fineSteps) FINE_MAX_STEPS else COARSE_MAX_STEPS

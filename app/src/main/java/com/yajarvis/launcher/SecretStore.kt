@@ -15,11 +15,6 @@ class SecretStore(context: Context) {
         get() = prefs.getBoolean(KEY_HAS_SCANNED_ONCE, false)
         set(value) = prefs.edit().putBoolean(KEY_HAS_SCANNED_ONCE, value).apply()
 
-    /** Status polling interval in seconds while app is open (0 = disabled, default = 5s). */
-    var pollIntervalSec: Int
-        get() = prefs.getInt(KEY_POLL_INTERVAL_SEC, 5).coerceIn(0, 60)
-        set(value) = prefs.edit().putInt(KEY_POLL_INTERVAL_SEC, value.coerceIn(0, 60)).apply()
-
     var notifyCoreUpdates: Boolean
         get() = prefs.getBoolean(KEY_NOTIFY_CORE, true)
         set(value) = prefs.edit().putBoolean(KEY_NOTIFY_CORE, value).apply()
@@ -28,11 +23,6 @@ class SecretStore(context: Context) {
         get() = prefs.getBoolean(KEY_NOTIFY_PLUGINS, true)
         set(value) = prefs.edit().putBoolean(KEY_NOTIFY_PLUGINS, value).apply()
 
-    /** Background WorkManager update check interval in minutes (WorkManager min = 15, default = 30). */
-    var bgUpdateIntervalMin: Int
-        get() = prefs.getInt(KEY_BG_UPDATE_MIN, 30).coerceIn(15, 180)
-        set(value) = prefs.edit().putInt(KEY_BG_UPDATE_MIN, value.coerceIn(15, 180)).apply()
-
     var skippedAppVersion: String
         get() = prefs.getString(KEY_SKIPPED_APP_VERSION, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SKIPPED_APP_VERSION, value.trim()).apply()
@@ -40,6 +30,14 @@ class SecretStore(context: Context) {
     var mediaNotificationEnabled: Boolean
         get() = prefs.getBoolean(KEY_MEDIA_NOTIFICATION, true)
         set(value) = prefs.edit().putBoolean(KEY_MEDIA_NOTIFICATION, value).apply()
+
+    var syncAllVolumeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SYNC_ALL_VOLUME, false)
+        set(value) = prefs.edit().putBoolean(KEY_SYNC_ALL_VOLUME, value).apply()
+
+    var hardwareVolumeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HARDWARE_VOLUME, true)
+        set(value) = prefs.edit().putBoolean(KEY_HARDWARE_VOLUME, value).apply()
 
     var lastShareSpeakerId: String
         get() = prefs.getString(KEY_LAST_SHARE_SPEAKER, "").orEmpty()
@@ -145,12 +143,12 @@ class SecretStore(context: Context) {
     companion object {
         private const val KEY_SUBNET_SCAN = "subnet_scan"
         private const val KEY_HAS_SCANNED_ONCE = "has_scanned_once"
-        private const val KEY_POLL_INTERVAL_SEC = "poll_interval_sec"
         private const val KEY_NOTIFY_CORE = "notify_core_updates"
         private const val KEY_NOTIFY_PLUGINS = "notify_plugin_updates"
-        private const val KEY_BG_UPDATE_MIN = "bg_update_interval_min"
         private const val KEY_SKIPPED_APP_VERSION = "skipped_app_version"
         private const val KEY_MEDIA_NOTIFICATION = "media_notification_enabled"
+        private const val KEY_SYNC_ALL_VOLUME = "sync_all_volume_enabled"
+        private const val KEY_HARDWARE_VOLUME = "hardware_volume_enabled"
         private const val KEY_LAST_SHARE_SPEAKER = "last_share_speaker_id"
         private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }

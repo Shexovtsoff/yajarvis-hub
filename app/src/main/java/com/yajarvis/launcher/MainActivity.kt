@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
                 val nextLamp = if (item.lampOn) "off" else "night"
                 runQuickAction(item) { SpeakerApi.setLamp(item.baseUrl, nextLamp) }
             },
+            onOutputs = { item -> openOutputPicker(item) },
         )
         b.rvSpeakers.layoutManager = LinearLayoutManager(this)
         b.rvSpeakers.adapter = adapter
@@ -148,6 +149,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        OutputPickerActivity.consumeOutputsDirty()
         discovery.refreshLocalLabels()
         startStatusPolling()
     }
@@ -159,14 +161,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun startStatusPolling() {
         stopStatusPolling()
-        val intervalSec = store.pollIntervalSec
-        if (intervalSec <= 0) return
         pollJob = scope.launch {
             while (isActive) {
                 if (discovery.hasSaved()) {
                     discovery.checkSavedStatus(silent = true)
                 }
-                delay(intervalSec * 1000L)
+                delay(STATUS_POLL_INTERVAL_MS)
             }
         }
     }
@@ -232,20 +232,8 @@ class MainActivity : AppCompatActivity() {
         db.swNotifyCore.isChecked = store.notifyCoreUpdates
         db.swNotifyPlugins.isChecked = store.notifyPluginUpdates
         db.swMediaNotification.isChecked = store.mediaNotificationEnabled
-        val formatPoll: (Int) -> String = { sec -> if (sec <= 0) "Выкл." else "$sec с" }
-        val initPoll = store.pollIntervalSec
-        db.sliderPoll.value = initPoll.toFloat()
-        db.tvPollValue.text = formatPoll(initPoll)
-        db.sliderPoll.addOnChangeListener { _, value, _ ->
-            db.tvPollValue.text = formatPoll(value.toInt())
-        }
-        val formatBg: (Int) -> String = { min -> if (min % 60 == 0) "${min / 60} ч" else "$min мин" }
-        val initBg = ((store.bgUpdateIntervalMin + 7) / 15 * 15).coerceIn(15, 180)
-        db.sliderBgUpdate.value = initBg.toFloat()
-        db.tvBgUpdateValue.text = formatBg(initBg)
-        db.sliderBgUpdate.addOnChangeListener { _, value, _ ->
-            db.tvBgUpdateValue.text = formatBg(value.toInt())
-        }
+        db.swHardwareVolume.isChecked = store.hardwareVolumeEnabled
+        db.swSyncAllVolume.isChecked = store.syncAllVolumeEnabled
         db.tvAppVersion.text = "YaJarvis Hub v${AppUpdater.currentAppVersion(this)}"
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("Настройки")
@@ -253,20 +241,22 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Сохранить") { _, _ ->
                 val scanChanged = store.subnetScanEnabled != db.swSubnetScan.isChecked
                 store.subnetScanEnabled = db.swSubnetScan.isChecked
-                store.pollIntervalSec = db.sliderPoll.value.toInt()
                 store.notifyCoreUpdates = db.swNotifyCore.isChecked
                 store.notifyPluginUpdates = db.swNotifyPlugins.isChecked
+                val hwVolChanged = store.hardwareVolumeEnabled != db.swHardwareVolume.isChecked
                 store.mediaNotificationEnabled = db.swMediaNotification.isChecked
+                store.hardwareVolumeEnabled = db.swHardwareVolume.isChecked
+                store.syncAllVolumeEnabled = db.swSyncAllVolume.isChecked
+                YaJarvisWidgetProvider.requestRefreshAll(this)
                 if (!store.mediaNotificationEnabled) {
                     MediaPlaybackService.stopService(this)
                     lastSyncedMediaKey = ""
                 } else {
+                    if (hwVolChanged) MediaPlaybackService.onHardwareVolumeSettingChanged()
                     syncMediaService(discovery.currentItems())
                 }
-                store.bgUpdateIntervalMin = db.sliderBgUpdate.value.toInt()
                 requestNotificationPermissionIfNeeded()
                 syncUpdateWorker()
-                startStatusPolling()
                 if (scanChanged) startDiscovery()
             }
             .setNegativeButton("Отмена", null)
@@ -461,7 +451,6 @@ class MainActivity : AppCompatActivity() {
         UpdateCheckWorker.schedule(
             this,
             store.notifyCoreUpdates || store.notifyPluginUpdates,
-            store.bgUpdateIntervalMin,
         )
     }
 
@@ -487,9 +476,19 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun openOutputPicker(item: SpeakerItem) {
+        if (!item.online) {
+            Toast.makeText(this, "Колонка не в сети", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(
+            OutputPickerActivity.createIntent(this, item.id, item.baseUrl, item.displayName)
+        )
+    }
+
     private fun syncMediaService(items: List<SpeakerItem>) {
         if (!store.mediaNotificationEnabled) return
-        val active = items.firstOrNull { it.online && (it.musicPlaying || it.musicPaused) }
+        val active = pickPrimaryMediaSpeaker(items)
         if (active == null) {
             lastSyncedMediaKey = ""
             return
@@ -503,7 +502,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncWidgetsIfChanged(items: List<SpeakerItem>) {
         val digest = items.joinToString(";") {
-            "${it.id}:${it.online}:${it.musicPlaying}:${it.musicPaused}:${it.trackTitle}:${it.timersRinging}"
+            "${it.id}:${it.online}:${it.musicPlaying}:${it.musicPaused}:${it.trackTitle}:${it.timersRinging}:${it.outputsAvailable}:${it.outputsMultiActive}:${it.outputsLabel}"
         }
         if (digest != lastWidgetDigest) {
             lastWidgetDigest = digest
@@ -664,6 +663,9 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@launch
 
             discovery.clearUpdateFlags(item.id, clearCore = coreOk, clearPlugins = pluginsOk)
+            if (coreOk) {
+                YaJarvisWidgetProvider.clearUnsupportedCache(item.id)
+            }
             val summary = messages.joinToString("\n").ifBlank { "Готово" }
             MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(if (anyError) "Обновление завершено с замечаниями" else "Обновление запущено")
@@ -738,5 +740,13 @@ class MainActivity : AppCompatActivity() {
             repeatCount = Animation.INFINITE
         }
         b.btnRefresh.startAnimation(anim)
+    }
+
+    companion object {
+        private const val STATUS_POLL_INTERVAL_MS = 5_000L
+
+        internal fun pickPrimaryMediaSpeaker(items: List<SpeakerItem>): SpeakerItem? =
+            items.firstOrNull { it.online && it.musicPlaying && !it.musicPaused }
+                ?: items.firstOrNull { it.online && it.musicPaused }
     }
 }

@@ -424,4 +424,162 @@ class UpdateDetectionTest {
 
         assertNull(SpeakerApi.parseShareText("Просто текст без ссылки"))
     }
+
+    @Test
+    fun parsesOutputsSnapshotAndHidesOfflineVirtualNodes() {
+        val raw = """
+            {
+              "available": true,
+              "has_virtual": true,
+              "has_extra": true,
+              "local_name": "Зал",
+              "active_ids": ["station", "house:p1"],
+              "active_label": "Зал + Спальня · L/R",
+              "all_active": false,
+              "online_count": 3,
+              "stereo_side": "left",
+              "stereo_partner_id": "p1",
+              "is_follower": false,
+              "lead_name": null,
+              "sync_volume": true,
+              "can_stereo": true,
+              "outputs": [
+                {"id":"station","kind":"station","group":"physical","label":"Зал","sub":"эта колонка","online":true,"active":true,"channel":"L"},
+                {"id":"house:p1","kind":"house","house_id":"p1","group":"physical","label":"Спальня","sub":"колонка в доме","online":true,"active":true,"channel":"R"},
+                {"id":"house:p2","kind":"house","house_id":"p2","group":"physical","label":"Кухня","sub":"колонка в доме","online":false,"active":false,"channel":null},
+                {"id":"node:off1","kind":"node","node_id":"off1","group":"virtual","label":"ПК","sub":"виртуальная колонка","online":false,"active":false},
+                {"id":"node:on1","kind":"node","node_id":"on1","group":"virtual","label":"ESP32","sub":"виртуальная колонка","online":true,"active":false}
+              ]
+            }
+        """.trimIndent()
+
+        val snap = SpeakerApi.parseOutputsSnapshotJson(raw)!!
+        assertTrue(snap.canShowPicker)
+        assertTrue(snap.hasNonLocalRouting)
+        assertTrue(snap.hasVirtual)
+        assertTrue(snap.syncVolume)
+        assertTrue(snap.canStereo)
+        assertFalse(snap.isFollower)
+        assertEquals("", snap.leadName)
+        assertEquals("left", snap.stereoSide)
+        assertEquals("p1", snap.stereoPartnerId)
+        assertEquals("Зал + Спальня · L/R", snap.activeLabel)
+
+        // Offline physical peer stays visible, offline virtual node is dropped.
+        assertEquals(4, snap.outputs.size)
+        assertEquals("station", snap.outputs[0].id)
+        assertEquals("L", snap.outputs[0].channel)
+        assertEquals("house:p1", snap.outputs[1].id)
+        assertEquals("R", snap.outputs[1].channel)
+        assertEquals("house:p2", snap.outputs[2].id)
+        assertFalse(snap.outputs[2].online)
+        assertEquals("", snap.outputs[2].channel)
+        assertEquals("node:on1", snap.outputs[3].id)
+        assertTrue(snap.outputs[3].online)
+
+        val single = SpeakerApi.parseOutputsSnapshotJson(
+            """
+            {
+              "available": true,
+              "local_name": "Зал",
+              "active_ids": ["station"],
+              "active_label": "Зал",
+              "all_active": false,
+              "online_count": 1,
+              "stereo_side": "off",
+              "stereo_partner_id": null,
+              "is_follower": false,
+              "lead_name": null,
+              "outputs": [
+                {"id":"station","kind":"station","group":"physical","label":"Зал","online":true,"active":true,"channel":null},
+                {"id":"node:off1","kind":"node","node_id":"off1","group":"virtual","label":"ПК","online":false,"active":false}
+              ]
+            }
+            """.trimIndent(),
+        )!!
+        assertFalse(single.canShowPicker)
+        assertFalse(single.hasNonLocalRouting)
+        assertFalse(single.hasVirtual)
+        assertEquals("", single.stereoPartnerId)
+        assertEquals(1, single.outputs.size)
+
+        assertNull(SpeakerApi.parseOutputsSnapshotJson("""{"ok":true}"""))
+        assertNull(SpeakerApi.parseOutputsSnapshotJson("not-json"))
+    }
+
+    @Test
+    fun buildsOutputControlPayloads() {
+        assertEquals("""{"toggle":"house:p1"}""", SpeakerApi.buildOutputTogglePayload("house:p1"))
+        assertEquals("""{"target":"all"}""", SpeakerApi.buildOutputAllPayload())
+        val stereoLeft = SpeakerApi.buildOutputStereoPayload("p1", "left")
+        assertTrue(stereoLeft.contains(""""partner_id":"p1""""))
+        assertTrue(stereoLeft.contains(""""side":"left""""))
+        val stereoOff = SpeakerApi.buildOutputStereoPayload("p1", "off")
+        val stereoOffObj = org.json.JSONObject(stereoOff).getJSONObject("stereo")
+        assertEquals("", stereoOffObj.getString("partner_id"))
+        assertEquals("off", stereoOffObj.getString("side"))
+        assertEquals("""{"sync_volume":true}""", SpeakerApi.buildOutputSyncVolumePayload(true))
+        assertEquals("""{"leave_follower":true}""", SpeakerApi.buildOutputLeaveFollowerPayload())
+    }
+
+    @Test
+    fun coordinatesSingleRemoteVolumeSessionPolicy() {
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = true, playing = true, paused = false, hardwareVolumeEnabled = true))
+        assertTrue(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = true, paused = false, hardwareVolumeEnabled = true))
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = true, paused = false, hardwareVolumeEnabled = false))
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = false, paused = true, hardwareVolumeEnabled = true))
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = true, paused = true, hardwareVolumeEnabled = true))
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = false, paused = false, hardwareVolumeEnabled = true))
+        assertFalse(MediaPlaybackService.shouldAttachServiceRemoteVolume(hasActiveUi = false, playing = null, paused = null, hardwareVolumeEnabled = true))
+
+        val offline = SpeakerItem(id = "1", ip = "192.168.1.30", port = 8080, online = false, musicPlaying = true)
+        val paused = SpeakerItem(id = "2", ip = "192.168.1.31", port = 8080, online = true, musicPlaying = false, musicPaused = true)
+        val playing = SpeakerItem(id = "3", ip = "192.168.1.32", port = 8080, online = true, musicPlaying = true, musicPaused = false)
+        val idle = SpeakerItem(id = "4", ip = "192.168.1.33", port = 8080, online = true, musicPlaying = false, musicPaused = false)
+
+        assertEquals("3", MainActivity.pickPrimaryMediaSpeaker(listOf(offline, paused, playing, idle))?.id)
+        assertEquals("2", MainActivity.pickPrimaryMediaSpeaker(listOf(offline, paused, idle))?.id)
+        assertNull(MainActivity.pickPrimaryMediaSpeaker(listOf(offline, idle)))
+    }
+
+    @Test
+    fun handlesFollowerRoutingFilteredOnlineCountAndHealthVersion() {
+        val follower = SpeakerApi.parseOutputsSnapshotJson(
+            """
+            {
+              "available": true,
+              "local_name": "Спальня",
+              "active_ids": ["station"],
+              "active_label": "Спальня",
+              "all_active": false,
+              "online_count": 3,
+              "stereo_side": "off",
+              "stereo_partner_id": null,
+              "is_follower": true,
+              "lead_name": "Зал",
+              "can_stereo": false,
+              "outputs": [
+                {"id":"station","kind":"station","group":"physical","label":"Спальня","online":true,"active":true},
+                {"id":"house:lead","kind":"house","house_id":"lead","group":"physical","label":"Зал","online":true,"active":false},
+                {"id":"node:off1","kind":"node","node_id":"off1","group":"virtual","label":"ПК","online":false,"active":false}
+              ]
+            }
+            """.trimIndent(),
+        )!!
+        assertTrue(follower.isFollower)
+        assertTrue(follower.hasNonLocalRouting)
+        assertEquals("Ведомая · Зал", follower.displayRouteLabel)
+        assertEquals(2, follower.onlineCount)
+        assertFalse(follower.canShowPicker)
+
+        val base = SpeakerItem(id = "1", ip = "192.168.1.31", port = 8080, outputsMultiActive = true, outputsLabel = "Зал + Спальня · L/R")
+        assertEquals("Зал + Спальня · L/R", base.liveStatusLine)
+        assertEquals("♪ Играет музыка · Зал + Спальня · L/R", base.copy(musicPlaying = true).liveStatusLine)
+        assertEquals("♪ Song — Band · Зал + Спальня · L/R", base.copy(musicPlaying = true, trackTitle = "Song", trackAuthor = "Band").liveStatusLine)
+        assertEquals("⏸ Song · Зал + Спальня · L/R", base.copy(musicPaused = true, trackTitle = "Song").liveStatusLine)
+
+        assertEquals("0.11.7-ab", SpeakerApi.parseHealthVersionJson("""{"ready":true,"version":"0.11.7-ab","mic":true}"""))
+        assertNull(SpeakerApi.parseHealthVersionJson("""{"ready":true,"version":""}"""))
+        assertNull(SpeakerApi.parseHealthVersionJson("not-json"))
+    }
 }

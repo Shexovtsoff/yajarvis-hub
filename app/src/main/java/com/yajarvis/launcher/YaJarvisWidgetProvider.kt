@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 class YaJarvisWidgetProvider : AppWidgetProvider() {
 
@@ -64,7 +66,7 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
                 } else if (targetIds.size == 1) {
                     val speaker = resolveSpeaker(context, targetIds[0])
                     if (speaker != null) {
-                        executeAction(speaker.baseUrl, action)
+                        executeAction(context, speaker.baseUrl, action)
                     }
                     refreshWidget(context, manager, targetIds[0])
                 }
@@ -74,7 +76,7 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private suspend fun executeAction(baseUrl: String, action: String) {
+    private suspend fun executeAction(context: Context, baseUrl: String, action: String) {
         when (action) {
             ACTION_PLAY_PAUSE -> {
                 val st = SpeakerApi.fetchQuickStatus(baseUrl)
@@ -106,7 +108,10 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
                 val step = if (vol.fineSteps == true) 5 else 10
                 val delta = if (action == ACTION_VOL_UP) step else -step
                 val target = (vol.percent + delta).coerceIn(0, 100)
-                SpeakerApi.setSpeakerVolume(baseUrl, target, button = true)
+                val store = SecretStore(context)
+                val syncAll = store.syncAllVolumeEnabled
+                val allSpeakers = if (syncAll) store.loadSavedSpeakers() else emptyList()
+                SpeakerApi.setVolumeWithOptionalSync(baseUrl, target, syncAll, allSpeakers, button = true)
                 delay(120L)
             }
         }
@@ -123,6 +128,13 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
 
         @Volatile
         private var cachedCover: CachedCover? = null
+
+        private val unsupportedOutputsUntilMs = ConcurrentHashMap<String, Long>()
+        private const val UNSUPPORTED_CACHE_MS = 300_000L
+
+        fun clearUnsupportedCache(speakerId: String) {
+            unsupportedOutputsUntilMs.remove(speakerId)
+        }
 
         const val EXTRA_WIDGET_ID = "widget_id"
         const val ACTION_REFRESH = "com.yajarvis.launcher.widget.REFRESH"
@@ -175,6 +187,8 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.tvWidgetTrack, "Откройте YaJarvis Hub")
                 views.setImageViewResource(R.id.btnWidgetPlayPause, R.drawable.ic_play)
                 views.setViewVisibility(R.id.btnWidgetLike, View.INVISIBLE)
+                views.setViewVisibility(R.id.btnWidgetSyncVol, View.GONE)
+                views.setViewVisibility(R.id.btnWidgetOutputs, View.GONE)
                 views.setViewPadding(R.id.ivWidgetCover, placeholderPadPx, placeholderPadPx, placeholderPadPx, placeholderPadPx)
                 views.setImageViewResource(R.id.ivWidgetCover, R.drawable.ic_launcher_round_art)
                 views.setInt(R.id.ivWidgetPanelBg, "setColorFilter", defaultPanelColor)
@@ -258,6 +272,56 @@ class YaJarvisWidgetProvider : AppWidgetProvider() {
                 )
             } else {
                 views.setViewVisibility(R.id.btnWidgetLike, View.INVISIBLE)
+            }
+
+            val store = SecretStore(context)
+            views.setViewVisibility(R.id.btnWidgetSyncVol, View.VISIBLE)
+            val syncTint = if (store.syncAllVolumeEnabled) {
+                ContextCompat.getColor(context, R.color.yj_acc_ink)
+            } else {
+                0xCCFFFFFF.toInt()
+            }
+            views.setInt(R.id.btnWidgetSyncVol, "setColorFilter", syncTint)
+            val mixerPi = PendingIntent.getActivity(
+                context,
+                appWidgetId * 16 + 10,
+                VolumeMixerActivity.createIntent(context),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.btnWidgetSyncVol, mixerPi)
+
+            val nowMs = SystemClock.elapsedRealtime()
+            val suppressUntil = unsupportedOutputsUntilMs[speaker.id] ?: 0L
+            val outRes = if (online && quick != null && nowMs >= suppressUntil) {
+                SpeakerApi.fetchOutputsSnapshot(speaker.baseUrl)
+            } else null
+            if (outRes is OutputsFetchResult.Supported && outRes.snapshot.canShowPicker) {
+                unsupportedOutputsUntilMs.remove(speaker.id)
+                views.setViewVisibility(R.id.btnWidgetOutputs, View.VISIBLE)
+                val tint = if (outRes.snapshot.hasNonLocalRouting) {
+                    ContextCompat.getColor(context, R.color.yj_acc_ink)
+                } else {
+                    0xCCFFFFFF.toInt()
+                }
+                views.setInt(R.id.btnWidgetOutputs, "setColorFilter", tint)
+                val outputsIntent = OutputPickerActivity.createIntent(
+                    context,
+                    speaker.id,
+                    speaker.baseUrl,
+                    displayName,
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                val outputsPi = PendingIntent.getActivity(
+                    context,
+                    appWidgetId * 16 + 9,
+                    outputsIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                views.setOnClickPendingIntent(R.id.btnWidgetOutputs, outputsPi)
+            } else {
+                if (outRes === OutputsFetchResult.Unsupported) {
+                    unsupportedOutputsUntilMs[speaker.id] = nowMs + UNSUPPORTED_CACHE_MS
+                }
+                views.setViewVisibility(R.id.btnWidgetOutputs, View.GONE)
             }
 
             val openSpeakerIntent = Intent(context, SpeakerWebActivity::class.java).apply {

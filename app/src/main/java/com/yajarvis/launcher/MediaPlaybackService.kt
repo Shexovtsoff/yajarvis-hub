@@ -10,12 +10,16 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
 import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -35,9 +39,12 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class MediaPlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
     private var pollJob: Job? = null
     private var volumeDebounceJob: Job? = null
+    private var immediateRefreshJob: Job? = null
+    private var likeJob: Job? = null
     private val volumeSeq = AtomicLong(0L)
 
     private var speakerId: String = ""
@@ -48,6 +55,12 @@ class MediaPlaybackService : Service() {
     private var lastWidgetKey: String = ""
     private var cachedArtUrl: String = ""
     private var cachedArtBitmap: Bitmap? = null
+    private var remoteVolumeAttached: Boolean = false
+
+    private var outputsUnsupportedUntilMs: Long = 0L
+    private var canShowOutputPicker: Boolean = false
+    private var outputActiveLabel: String = ""
+    private var outputHasNonLocalRouting: Boolean = false
 
     @Volatile
     private var fineSteps: Boolean = false
@@ -64,6 +77,7 @@ class MediaPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         ensureChannel()
         val session = MediaSession(this, "YaJarvisMediaPlayer").apply {
             setCallback(object : MediaSession.Callback() {
@@ -75,11 +89,17 @@ class MediaPlaybackService : Service() {
                 override fun onSeekTo(pos: Long) {
                     if (pos >= 0L) runMusicAction("seek", pos / 1000.0)
                 }
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    if (action == CUSTOM_ACTION_LIKE) {
+                        toggleTrackLike()
+                    }
+                }
             })
-            setPlaybackToRemote(volumeProvider)
-            isActive = true
+            setPlaybackToLocal(LOCAL_MEDIA_ATTRS)
         }
         mediaSession = session
+        syncRemoteVolumeAttachment(refreshAfterReattach = false)
+        session.isActive = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,7 +120,13 @@ class MediaPlaybackService : Service() {
                     cachedArtUrl = ""
                     cachedArtBitmap = null
                     lastSnapshot = null
+                    outputsUnsupportedUntilMs = 0L
+                    canShowOutputPicker = false
+                    outputActiveLabel = ""
+                    outputHasNonLocalRouting = false
                 }
+                syncRemoteVolumeAttachment(refreshAfterReattach = false)
+                mediaSession?.setSessionActivity(buildOpenSpeakerPendingIntent())
                 startForegroundCompat(buildNotification(lastSnapshot))
                 if (pollJob?.isActive != true || speakerChanged) {
                     startPolling()
@@ -112,6 +138,7 @@ class MediaPlaybackService : Service() {
                 runMusicAction(if (playing) "pause" else "resume")
             }
             ACTION_NEXT -> runMusicAction("next")
+            ACTION_LIKE -> toggleTrackLike()
             ACTION_STOP -> stopSpeakerPlayback()
             ACTION_DISMISS -> {
                 stopForegroundCompat()
@@ -149,12 +176,15 @@ class MediaPlaybackService : Service() {
         volumeDebounceJob?.cancel()
         volumeDebounceJob = scope.launch(Dispatchers.IO) {
             delay(120L)
-            val result = SpeakerApi.setSpeakerVolume(baseUrl, targetPct, button = true)
+            val store = SecretStore(this@MediaPlaybackService)
+            val syncAll = store.syncAllVolumeEnabled
+            val allSpeakers = if (syncAll) store.loadSavedSpeakers() else emptyList()
+            val result = SpeakerApi.setVolumeWithOptionalSync(baseUrl, targetPct, syncAll, allSpeakers, button = true)
             if (result is VolumeSetResult.Ok) {
                 var finalPct = result.volume.percent
                 val roundedOdd = usedFine && targetPct % 10 != 0 && finalPct % 10 == 0 && finalPct != targetPct
                 if (roundedOdd && direction < 0 && finalPct == prevPct && prevPct >= 10) {
-                    val fb = SpeakerApi.setSpeakerVolume(baseUrl, (prevPct - 10).coerceAtLeast(0), button = true)
+                    val fb = SpeakerApi.setVolumeWithOptionalSync(baseUrl, (prevPct - 10).coerceAtLeast(0), syncAll, allSpeakers, button = true)
                     if (fb is VolumeSetResult.Ok) finalPct = fb.volume.percent
                 }
                 withContext(Dispatchers.Main) {
@@ -167,6 +197,76 @@ class MediaPlaybackService : Service() {
         }
     }
 
+    private fun syncRemoteVolumeAttachment(refreshAfterReattach: Boolean) {
+        val apply = {
+            val session = mediaSession
+            if (session != null) {
+                val wantRemote = shouldAttachServiceRemoteVolume(
+                    hasActiveUi = hasActiveSpeakerUi(),
+                    playing = lastSnapshot?.playing,
+                    paused = lastSnapshot?.paused,
+                    hardwareVolumeEnabled = SecretStore(this).hardwareVolumeEnabled,
+                )
+                if (wantRemote && !remoteVolumeAttached) {
+                    session.setPlaybackToRemote(volumeProvider)
+                    remoteVolumeAttached = true
+                    val url = baseUrl
+                    if (refreshAfterReattach && url.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            val vol = SpeakerApi.fetchSpeakerVolume(url) ?: return@launch
+                            withContext(Dispatchers.Main) {
+                                if (url == baseUrl && remoteVolumeAttached &&
+                                    (lastLocalVolAtMs == 0L || SystemClock.elapsedRealtime() - lastLocalVolAtMs >= 1500L)
+                                ) {
+                                    updateVolumeScale(vol.percent, vol.fineSteps)
+                                }
+                            }
+                        }
+                    }
+                } else if (!wantRemote && remoteVolumeAttached) {
+                    session.setPlaybackToLocal(LOCAL_MEDIA_ATTRS)
+                    remoteVolumeAttached = false
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            mainHandler.post(apply)
+        }
+    }
+
+    private fun triggerImmediateRefresh() {
+        val trigger = {
+            if (baseUrl.isNotBlank()) {
+                immediateRefreshJob?.cancel()
+                immediateRefreshJob = scope.launch(Dispatchers.IO) {
+                    refreshOnce()
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            trigger()
+        } else {
+            mainHandler.post(trigger)
+        }
+    }
+
+    private fun buildOpenSpeakerPendingIntent(): PendingIntent {
+        val openIntent = Intent(this, SpeakerWebActivity::class.java).apply {
+            putExtra(SpeakerWebActivity.EXTRA_ID, speakerId)
+            putExtra(SpeakerWebActivity.EXTRA_URL, baseUrl)
+            putExtra(SpeakerWebActivity.EXTRA_TITLE, speakerName)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return PendingIntent.getActivity(
+            this,
+            100,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun updateVolumeScale(percent: Int, newFine: Boolean?) {
         val clamped = percent.coerceIn(0, 100)
         if (newFine != null && newFine != fineSteps) {
@@ -176,7 +276,9 @@ class MediaPlaybackService : Service() {
                 RemoteVolumeController.percentToStep(clamped, fineSteps),
             )
             volumeProvider = next
-            mediaSession?.setPlaybackToRemote(next)
+            if (remoteVolumeAttached) {
+                mediaSession?.setPlaybackToRemote(next)
+            }
         } else {
             volumeProvider.currentVolume = RemoteVolumeController.percentToStep(clamped, fineSteps)
         }
@@ -189,6 +291,33 @@ class MediaPlaybackService : Service() {
             delay(250L)
             refreshOnce()
             YaJarvisWidgetProvider.requestRefreshAll(this@MediaPlaybackService)
+        }
+    }
+
+    private fun toggleTrackLike() {
+        val url = baseUrl
+        if (url.isBlank()) return
+        if (likeJob?.isActive == true) return
+        likeJob = scope.launch(Dispatchers.IO) {
+            val snap = lastSnapshot?.takeIf { it.canLike }
+                ?: SpeakerApi.fetchMusicSnapshot(url)?.takeIf { it.canLike }
+                ?: return@launch
+            val nextLiked = !snap.liked
+            val res = SpeakerApi.setTrackLike(url, snap, nextLiked)
+            if (res is ApiActionResult.Ok) {
+                withContext(Dispatchers.Main) {
+                    if (url == baseUrl) {
+                        val updated = (lastSnapshot ?: snap).copy(liked = nextLiked)
+                        lastSnapshot = updated
+                        updateMediaSession(updated, cachedArtBitmap)
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(NOTIFICATION_ID, buildNotification(updated))
+                    }
+                }
+                delay(250L)
+                refreshOnce()
+                YaJarvisWidgetProvider.requestRefreshAll(this@MediaPlaybackService)
+            }
         }
     }
 
@@ -259,6 +388,28 @@ class MediaPlaybackService : Service() {
         if (url.isBlank()) return false
         val snap = SpeakerApi.fetchMusicSnapshot(url) ?: return null
         val vol = SpeakerApi.fetchSpeakerVolume(url)
+        val nowMs = SystemClock.elapsedRealtime()
+        var nextUnsupportedUntil = outputsUnsupportedUntilMs
+        var nextCanShowOutputs = canShowOutputPicker
+        var nextOutputLabel = outputActiveLabel
+        var nextOutputNonLocal = outputHasNonLocalRouting
+        if (nowMs >= nextUnsupportedUntil) {
+            when (val outRes = SpeakerApi.fetchOutputsSnapshot(url)) {
+                is OutputsFetchResult.Supported -> {
+                    nextUnsupportedUntil = 0L
+                    nextCanShowOutputs = outRes.snapshot.canShowPicker
+                    nextOutputLabel = outRes.snapshot.displayRouteLabel
+                    nextOutputNonLocal = outRes.snapshot.hasNonLocalRouting
+                }
+                OutputsFetchResult.Unsupported -> {
+                    nextUnsupportedUntil = nowMs + OUTPUTS_UNSUPPORTED_TTL_MS
+                    nextCanShowOutputs = false
+                    nextOutputLabel = ""
+                    nextOutputNonLocal = false
+                }
+                OutputsFetchResult.Unauthorized, is OutputsFetchResult.Error -> Unit
+            }
+        }
         var art = cachedArtBitmap
         val artCacheKey = if (snap.artUrl.isNotBlank() || snap.fallbackArtUrl.isNotBlank()) {
             "${snap.artUrl}|${snap.fallbackArtUrl}"
@@ -278,17 +429,24 @@ class MediaPlaybackService : Service() {
             art = null
         }
         withContext(Dispatchers.Main) {
+            if (url != baseUrl) return@withContext
             lastSnapshot = snap
+            outputsUnsupportedUntilMs = nextUnsupportedUntil
+            canShowOutputPicker = nextCanShowOutputs
+            outputActiveLabel = nextOutputLabel
+            outputHasNonLocalRouting = nextOutputNonLocal
+            syncRemoteVolumeAttachment(refreshAfterReattach = false)
             if (vol != null && (lastLocalVolAtMs == 0L || SystemClock.elapsedRealtime() - lastLocalVolAtMs >= 1500L)) {
                 updateVolumeScale(vol.percent, vol.fineSteps)
             }
             updateMediaSession(snap, art)
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIFICATION_ID, buildNotification(snap))
-            val widgetKey = "${snap.trackId}|${snap.title}|${snap.playing}|${snap.paused}"
+            val widgetKey = "${snap.trackId}|${snap.title}|${snap.playing}|${snap.paused}|${snap.canLike}|${snap.liked}|$nextCanShowOutputs|$nextOutputLabel"
             if (widgetKey != lastWidgetKey) {
                 lastWidgetKey = widgetKey
                 YaJarvisWidgetProvider.requestRefreshAll(this@MediaPlaybackService)
+                OutputTileService.requestRefresh(this@MediaPlaybackService)
             }
         }
         return snap.playing || snap.paused
@@ -297,11 +455,16 @@ class MediaPlaybackService : Service() {
     private fun updateMediaSession(snap: MusicSnapshot, art: Bitmap?) {
         val session = mediaSession ?: return
         val title = snap.title.ifBlank { if (snap.playing) "Играет музыка" else "Пауза" }
-        val artist = snap.author.ifBlank { speakerName }
+        val routeLabel = if (canShowOutputPicker && outputActiveLabel.isNotBlank()) outputActiveLabel else speakerName
+        val artist = if (canShowOutputPicker && outputHasNonLocalRouting && outputActiveLabel.isNotBlank()) {
+            if (snap.author.isNotBlank()) "${snap.author} · $routeLabel" else routeLabel
+        } else {
+            snap.author.ifBlank { speakerName }
+        }
         val meta = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, speakerName)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, routeLabel)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, (snap.durationSec * 1000.0).toLong().coerceAtLeast(0L))
         if (art != null) {
             meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
@@ -315,43 +478,40 @@ class MediaPlaybackService : Service() {
             else -> PlaybackState.STATE_STOPPED
         }
         val speed = if (stateCode == PlaybackState.STATE_PLAYING) 1f else 0f
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY or
-                        PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackState.ACTION_STOP or
-                        PlaybackState.ACTION_SEEK_TO
-                )
-                .setState(stateCode, (snap.positionSec * 1000.0).toLong().coerceAtLeast(0L), speed)
-                .build()
-        )
+        val stateBuilder = PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_SKIP_TO_NEXT or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                    PlaybackState.ACTION_STOP or
+                    PlaybackState.ACTION_SEEK_TO
+            )
+            .setState(stateCode, (snap.positionSec * 1000.0).toLong().coerceAtLeast(0L), speed)
+        if (snap.canLike) {
+            stateBuilder.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    CUSTOM_ACTION_LIKE,
+                    if (snap.liked) "Убрать лайк" else "Нравится",
+                    if (snap.liked) R.drawable.ic_thumb_up_filled else R.drawable.ic_thumb_up_outline,
+                ).build()
+            )
+        }
+        session.setPlaybackState(stateBuilder.build())
     }
 
     private fun buildNotification(snap: MusicSnapshot?): Notification {
         val playing = snap?.let { it.playing && !it.paused } ?: true
         val title = snap?.title?.takeIf { it.isNotBlank() } ?: speakerName
+        val routeLabel = if (canShowOutputPicker && outputActiveLabel.isNotBlank()) outputActiveLabel else speakerName
         val subtitle = when {
             snap == null -> "Подключение…"
-            snap.author.isNotBlank() -> "${snap.author} · $speakerName"
-            else -> speakerName
+            snap.author.isNotBlank() -> "${snap.author} · $routeLabel"
+            else -> routeLabel
         }
 
-        val openIntent = Intent(this, SpeakerWebActivity::class.java).apply {
-            putExtra(SpeakerWebActivity.EXTRA_ID, speakerId)
-            putExtra(SpeakerWebActivity.EXTRA_URL, baseUrl)
-            putExtra(SpeakerWebActivity.EXTRA_TITLE, speakerName)
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val contentPi = PendingIntent.getActivity(
-            this,
-            100,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val contentPi = buildOpenSpeakerPendingIntent()
 
         val prevAction = buildAction(R.drawable.ic_skip_prev, "Назад", ACTION_PREV, 101)
         val toggleAction = buildAction(
@@ -382,6 +542,17 @@ class MediaPlaybackService : Service() {
             .addAction(nextAction)
             .addAction(stopAction)
             .setStyle(style)
+
+        if (snap?.canLike == true) {
+            builder.addAction(
+                buildAction(
+                    if (snap.liked) R.drawable.ic_thumb_up_filled else R.drawable.ic_thumb_up_outline,
+                    if (snap.liked) "Убрать лайк" else "Нравится",
+                    ACTION_LIKE,
+                    106,
+                )
+            )
+        }
 
         cachedArtBitmap?.let { builder.setLargeIcon(it) }
         return builder.build()
@@ -432,10 +603,24 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         pollJob?.cancel()
         volumeDebounceJob?.cancel()
-        mediaSession?.isActive = false
-        mediaSession?.release()
+        immediateRefreshJob?.cancel()
+        likeJob?.cancel()
+        mediaSession?.let { session ->
+            runCatching {
+                session.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_STOPPED, 0L, 0f)
+                        .build()
+                )
+                session.setPlaybackToLocal(LOCAL_MEDIA_ATTRS)
+                remoteVolumeAttached = false
+                session.isActive = false
+                session.release()
+            }
+        }
         mediaSession = null
         scope.cancel()
         super.onDestroy()
@@ -447,11 +632,75 @@ class MediaPlaybackService : Service() {
         private const val POLL_INTERVAL_MS = 4000L
         private const val MAX_IDLE_TICKS = 3
         private const val MAX_FAIL_TICKS = 5
+        private const val OUTPUTS_UNSUPPORTED_TTL_MS = 300_000L
+        private const val CUSTOM_ACTION_LIKE = "com.yajarvis.launcher.media.CUSTOM_LIKE"
+
+        private val LOCAL_MEDIA_ATTRS: AudioAttributes by lazy {
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+        }
+
+        @Volatile
+        private var activeInstance: MediaPlaybackService? = null
+
+        private val uiLock = Any()
+        private val activeUiTokens = mutableSetOf<Int>()
+
+        internal fun hasActiveSpeakerUi(): Boolean = synchronized(uiLock) { activeUiTokens.isNotEmpty() }
+
+        internal fun shouldAttachServiceRemoteVolume(
+            hasActiveUi: Boolean,
+            playing: Boolean?,
+            paused: Boolean?,
+            hardwareVolumeEnabled: Boolean,
+        ): Boolean = hardwareVolumeEnabled && !hasActiveUi && playing == true && paused == false
+
+        fun onHardwareVolumeSettingChanged() {
+            activeInstance?.syncRemoteVolumeAttachment(refreshAfterReattach = true)
+        }
+
+        fun onSpeakerUiResumed(token: Int) {
+            synchronized(uiLock) { activeUiTokens.add(token) }
+            activeInstance?.syncRemoteVolumeAttachment(refreshAfterReattach = false)
+        }
+
+        fun onSpeakerUiPaused(token: Int) {
+            synchronized(uiLock) { activeUiTokens.remove(token) }
+            activeInstance?.syncRemoteVolumeAttachment(refreshAfterReattach = true)
+        }
+
+        fun requestImmediateRefresh() {
+            activeInstance?.triggerImmediateRefresh()
+        }
 
         const val ACTION_SYNC = "com.yajarvis.launcher.media.SYNC"
         const val ACTION_PREV = "com.yajarvis.launcher.media.PREV"
         const val ACTION_TOGGLE = "com.yajarvis.launcher.media.TOGGLE"
         const val ACTION_NEXT = "com.yajarvis.launcher.media.NEXT"
+        const val ACTION_LIKE = "com.yajarvis.launcher.media.LIKE"
+        data class ActiveSpeakerInfo(
+            val id: String,
+            val baseUrl: String,
+            val name: String,
+            val activeLabel: String,
+            val hasNonLocalRouting: Boolean,
+        )
+
+        fun currentSpeaker(): ActiveSpeakerInfo? {
+            val svc = activeInstance ?: return null
+            val url = svc.baseUrl
+            if (url.isBlank()) return null
+            return ActiveSpeakerInfo(
+                id = svc.speakerId,
+                baseUrl = url,
+                name = svc.speakerName,
+                activeLabel = svc.outputActiveLabel.ifBlank { svc.speakerName },
+                hasNonLocalRouting = svc.outputHasNonLocalRouting,
+            )
+        }
+
         const val ACTION_STOP = "com.yajarvis.launcher.media.STOP"
         const val ACTION_DISMISS = "com.yajarvis.launcher.media.DISMISS"
 
@@ -460,15 +709,30 @@ class MediaPlaybackService : Service() {
         const val EXTRA_SPEAKER_NAME = "speaker_name"
 
         fun syncIfPlaying(context: Context, speaker: SpeakerItem) {
-            if (!SecretStore(context).mediaNotificationEnabled) return
+            syncIfPlaying(context, speaker.id, speaker.baseUrl, speaker.displayName)
+        }
+
+        fun syncIfPlaying(context: Context, speakerId: String, baseUrl: String, speakerName: String) {
+            if (!SecretStore(context).mediaNotificationEnabled || baseUrl.isBlank()) return
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_SYNC
-                putExtra(EXTRA_SPEAKER_ID, speaker.id)
-                putExtra(EXTRA_BASE_URL, speaker.baseUrl)
-                putExtra(EXTRA_SPEAKER_NAME, speaker.displayName)
+                putExtra(EXTRA_SPEAKER_ID, speakerId)
+                putExtra(EXTRA_BASE_URL, baseUrl)
+                putExtra(EXTRA_SPEAKER_NAME, speakerName)
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
+            }
+        }
+
+        fun syncSpeakerIfPlayingNow(context: Context, speakerId: String, baseUrl: String, speakerName: String) {
+            val appCtx = context.applicationContext
+            if (!SecretStore(appCtx).mediaNotificationEnabled || baseUrl.isBlank()) return
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                val quick = SpeakerApi.fetchQuickStatus(baseUrl)
+                if (quick != null && quick.playing && !quick.paused) {
+                    syncIfPlaying(appCtx, speakerId, baseUrl, speakerName)
+                }
             }
         }
 

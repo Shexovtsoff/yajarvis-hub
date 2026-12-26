@@ -26,6 +26,7 @@ class SpeakerWebActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var speakerId: String = ""
     private var baseUrl: String = ""
+    private var currentDisplayTitle: String = "YaJarvis"
     private var remoteVolume: RemoteVolumeController? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -38,6 +39,7 @@ class SpeakerWebActivity : AppCompatActivity() {
         speakerId = intent.getStringExtra(EXTRA_ID).orEmpty()
         baseUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "YaJarvis" }
+        currentDisplayTitle = title
 
         b.tvTitle.text = title
         b.tvSubtitle.text = baseUrl
@@ -116,21 +118,28 @@ class SpeakerWebActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        remoteVolume?.start()
+        if (store.hardwareVolumeEnabled) {
+            remoteVolume?.start()
+        } else {
+            remoteVolume?.stop()
+        }
     }
 
     override fun onPause() {
         remoteVolume?.stop()
+        if (baseUrl.isNotBlank() && store.mediaNotificationEnabled) {
+            MediaPlaybackService.syncSpeakerIfPlayingNow(applicationContext, speakerId, baseUrl, currentDisplayTitle)
+        }
         super.onPause()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (remoteVolume?.handleVolumeKeyDown(keyCode) == true) return true
+        if (store.hardwareVolumeEnabled && remoteVolume?.handleVolumeKeyDown(keyCode) == true) return true
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (remoteVolume?.handleVolumeKeyUp(keyCode) == true) return true
+        if (store.hardwareVolumeEnabled && remoteVolume?.handleVolumeKeyUp(keyCode) == true) return true
         return super.onKeyUp(keyCode, event)
     }
 
@@ -141,6 +150,7 @@ class SpeakerWebActivity : AppCompatActivity() {
             store.setCachedHouseName(speakerId, name)
             runOnUiThread {
                 val display = store.getAlias(speakerId).ifBlank { name }
+                currentDisplayTitle = display
                 if (store.getAlias(speakerId).isBlank()) {
                     b.tvTitle.text = name
                 }

@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ class SpeakerDiscovery(
     private var scanJob: Job? = null
 
     private val found = ConcurrentHashMap<String, SpeakerItem>()
+    private val outputsUnsupportedUntilMs = ConcurrentHashMap<String, Long>()
 
     init {
         for (saved in store.loadSavedSpeakers()) {
@@ -49,6 +51,9 @@ class SpeakerDiscovery(
     }
 
     fun clearUpdateFlags(speakerId: String, clearCore: Boolean, clearPlugins: Boolean) {
+        if (clearCore) {
+            outputsUnsupportedUntilMs.remove(speakerId)
+        }
         var changed = false
         found.computeIfPresent(speakerId) { _, cur ->
             val nextCore = if (clearCore) "" else cur.coreUpdateVersion
@@ -85,19 +90,36 @@ class SpeakerDiscovery(
                             } else null
                             if (houseName != null) store.setCachedHouseName(item.id, houseName)
                             val upd = if (isUp && checkUpdates) SpeakerApi.fetchUpdates(item.baseUrl) else null
+                            val liveVersion = if (isUp && (checkUpdates || item.version.isBlank())) {
+                                SpeakerApi.fetchHealthVersion(item.baseUrl)
+                            } else null
                             val quick = if (isUp) SpeakerApi.fetchQuickStatus(item.baseUrl) else null
                             val snapFallback = if (isUp && quick != null && (quick.playing || quick.paused) && quick.trackTitle.isBlank()) {
                                 SpeakerApi.fetchMusicSnapshot(item.baseUrl)
                             } else null
                             val lamp = if (isUp && quick != null) SpeakerApi.fetchLampState(item.baseUrl) else null
+                            val nowMs = SystemClock.elapsedRealtime()
+                            val suppressUntil = outputsUnsupportedUntilMs[item.id] ?: 0L
+                            val outRes = if (isUp && quick != null && nowMs >= suppressUntil) {
+                                SpeakerApi.fetchOutputsSnapshot(item.baseUrl)
+                            } else null
+                            if (!isUp) {
+                                outputsUnsupportedUntilMs.remove(item.id)
+                            } else if (outRes is OutputsFetchResult.Supported) {
+                                outputsUnsupportedUntilMs.remove(item.id)
+                            } else if (outRes === OutputsFetchResult.Unsupported) {
+                                outputsUnsupportedUntilMs[item.id] = nowMs + UNSUPPORTED_CACHE_MS
+                            }
                             var updatedItem: SpeakerItem? = null
                             found.computeIfPresent(item.id) { _, cur ->
                                 val nextHouse = houseName ?: cur.houseName
+                                val nextVersion = liveVersion ?: cur.version
                                 val nextCore = upd?.coreUpdateVersion ?: cur.coreUpdateVersion
                                 val nextPlugins = upd?.pluginUpdates?.size ?: cur.pluginUpdateCount
                                 val nextItem = if (!isUp) {
                                     cur.copy(
                                         online = false,
+                                        version = nextVersion,
                                         houseName = nextHouse,
                                         coreUpdateVersion = nextCore,
                                         pluginUpdateCount = nextPlugins,
@@ -110,12 +132,25 @@ class SpeakerDiscovery(
                                         timersCount = 0,
                                         talking = false,
                                         lampOn = false,
+                                        outputsAvailable = false,
+                                        outputsMultiActive = false,
+                                        outputsLabel = "",
                                     )
                                 } else if (quick != null) {
                                     val resolvedTitle = quick.trackTitle.ifBlank { snapFallback?.title.orEmpty() }
                                     val resolvedAuthor = quick.trackAuthor.ifBlank { snapFallback?.author.orEmpty() }
+                                    val (outAvail, outMulti, outLabel) = when (outRes) {
+                                        is OutputsFetchResult.Supported -> Triple(
+                                            outRes.snapshot.canShowPicker,
+                                            outRes.snapshot.hasNonLocalRouting,
+                                            outRes.snapshot.displayRouteLabel,
+                                        )
+                                        OutputsFetchResult.Unsupported -> Triple(false, false, "")
+                                        else -> Triple(cur.outputsAvailable, cur.outputsMultiActive, cur.outputsLabel)
+                                    }
                                     cur.copy(
                                         online = true,
+                                        version = nextVersion,
                                         houseName = nextHouse,
                                         coreUpdateVersion = nextCore,
                                         pluginUpdateCount = nextPlugins,
@@ -130,10 +165,14 @@ class SpeakerDiscovery(
                                         talking = quick.talking,
                                         lampAvailable = lamp?.available ?: cur.lampAvailable,
                                         lampOn = lamp?.activeLamp != null,
+                                        outputsAvailable = outAvail,
+                                        outputsMultiActive = outMulti,
+                                        outputsLabel = outLabel,
                                     )
                                 } else {
                                     cur.copy(
                                         online = true,
+                                        version = nextVersion,
                                         houseName = nextHouse,
                                         coreUpdateVersion = nextCore,
                                         pluginUpdateCount = nextPlugins,
@@ -145,6 +184,9 @@ class SpeakerDiscovery(
                                         timersRinging = false,
                                         timersCount = 0,
                                         talking = false,
+                                        outputsAvailable = false,
+                                        outputsMultiActive = false,
+                                        outputsLabel = "",
                                     )
                                 }
                                 if (nextItem != cur) changed = true
@@ -167,6 +209,7 @@ class SpeakerDiscovery(
 
     fun start(subnet: LocalSubnet?, doSubnetScan: Boolean) {
         stop()
+        outputsUnsupportedUntilMs.clear()
         // Keep previously saved speakers visible (gray/offline until confirmed).
         found.replaceAll { _, item -> item.copy(online = false) }
         onUpdate(sortedList(), true, "Поиск по mDNS (_http._tcp.local)…")
@@ -252,6 +295,7 @@ class SpeakerDiscovery(
             val list = sortedList()
             store.saveSpeakers(list)
             onUpdate(list, false, null)
+            checkSavedStatus(silent = true, checkUpdates = false)
         }
     }
 
@@ -342,6 +386,22 @@ class SpeakerDiscovery(
             houseName = item.houseName.ifBlank { prev.houseName },
             alias = item.alias.ifBlank { prev.alias },
             online = true,
+            coreUpdateVersion = prev.coreUpdateVersion,
+            pluginUpdateCount = prev.pluginUpdateCount,
+            hasSession = prev.hasSession,
+            musicPlaying = prev.musicPlaying,
+            musicPaused = prev.musicPaused,
+            trackTitle = prev.trackTitle,
+            trackAuthor = prev.trackAuthor,
+            timersRinging = prev.timersRinging,
+            timersCount = prev.timersCount,
+            nightMode = prev.nightMode,
+            lampAvailable = prev.lampAvailable,
+            lampOn = prev.lampOn,
+            talking = prev.talking,
+            outputsAvailable = prev.outputsAvailable,
+            outputsMultiActive = prev.outputsMultiActive,
+            outputsLabel = prev.outputsLabel,
         )
         found[item.id] = merged
         val list = sortedList()
@@ -405,5 +465,6 @@ class SpeakerDiscovery(
     companion object {
         const val SERVICE_TYPE = "_http._tcp."
         const val DEFAULT_PORT = 8080
+        private const val UNSUPPORTED_CACHE_MS = 300_000L
     }
 }

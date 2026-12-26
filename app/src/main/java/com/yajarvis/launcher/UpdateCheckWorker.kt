@@ -46,18 +46,18 @@ class UpdateCheckWorker(
 
     companion object {
         private const val WORK_NAME = "yajarvis_update_check"
+        const val DEFAULT_INTERVAL_MIN = 60L
 
-        fun schedule(context: Context, enabled: Boolean, intervalMinutes: Int = 30) {
+        fun schedule(context: Context, enabled: Boolean) {
             val wm = WorkManager.getInstance(context)
             if (!enabled) {
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }
-            val minutes = intervalMinutes.coerceIn(15, 180).toLong()
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
-            val req = PeriodicWorkRequestBuilder<UpdateCheckWorker>(minutes, TimeUnit.MINUTES)
+            val req = PeriodicWorkRequestBuilder<UpdateCheckWorker>(DEFAULT_INTERVAL_MIN, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .build()
             wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)

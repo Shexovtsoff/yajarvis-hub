@@ -28,51 +28,6 @@
             android:textColor="@color/yj_fg3"
             android:textSize="12sp" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Частота опроса статуса"
-                android:textColor="@color/yj_fg"
-                android:textSize="14.5sp" />
-
-            <TextView
-                android:id="@+id/tvPollValue"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="5 с"
-                android:textColor="@color/yj_acc_ink"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <com.google.android.material.slider.Slider
-            android:id="@+id/sliderPoll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:stepSize="1"
-            android:value="5"
-            android:valueFrom="0"
-            android:valueTo="60"
-            app:haloColor="@color/yj_acc_soft"
-            app:thumbColor="@color/yj_acc"
-            app:trackColorActive="@color/yj_acc"
-            app:trackColorInactive="@color/yj_line2" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="0 — выключено. Проверяет только сохранённые колонки (пока приложение открыто)."
-            android:textColor="@color/yj_fg3"
-            android:textSize="12sp" />
-
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
@@ -105,48 +60,37 @@
             android:textColor="@color/yj_fg"
             android:textSize="14.5sp" />
 
-        <LinearLayout
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swHardwareVolume"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Фоновая проверка обновлений на колонке"
-                android:textColor="@color/yj_fg"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/tvBgUpdateValue"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="30 мин"
-                android:textColor="@color/yj_acc_ink"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <com.google.android.material.slider.Slider
-            android:id="@+id/sliderBgUpdate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:stepSize="15"
-            android:value="30"
-            android:valueFrom="15"
-            android:valueTo="180"
-            app:haloColor="@color/yj_acc_soft"
-            app:thumbColor="@color/yj_acc"
-            app:trackColorActive="@color/yj_acc"
-            app:trackColorInactive="@color/yj_line2" />
+            android:layout_marginTop="4dp"
+            android:text="Громкость колонки кнопками телефона"
+            android:textColor="@color/yj_fg"
+            android:textSize="14.5sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Работает через WorkManager (даже при закрытом приложении)."
+            android:layout_marginTop="2dp"
+            android:text="Показывает системный ползунок громкости колонки при нажатии кнопок телефона."
+            android:textColor="@color/yj_fg3"
+            android:textSize="12sp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swSyncAllVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Общая громкость всех колонок"
+            android:textColor="@color/yj_fg"
+            android:textSize="14.5sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Регулирует громкость сразу на всех сохранённых колонках независимо от стереопары."
             android:textColor="@color/yj_fg3"
             android:textSize="12sp" />
 

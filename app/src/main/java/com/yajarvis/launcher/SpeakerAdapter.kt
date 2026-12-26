@@ -20,6 +20,7 @@ class SpeakerAdapter(
     private val onDismissTimer: (SpeakerItem) -> Unit,
     private val onToggleNight: (SpeakerItem) -> Unit,
     private val onToggleLamp: (SpeakerItem) -> Unit,
+    private val onOutputs: (SpeakerItem) -> Unit,
 ) : ListAdapter<SpeakerItem, SpeakerAdapter.VH>(DIFF) {
 
     class VH(val b: ItemSpeakerBinding) : RecyclerView.ViewHolder(b.root)
@@ -82,6 +83,15 @@ class SpeakerAdapter(
 
             holder.b.btnDismissTimer.visibility = if (item.timersRinging) View.VISIBLE else View.GONE
             holder.b.btnDismissTimer.setOnClickListener { onDismissTimer(item) }
+
+            holder.b.btnOutputs.visibility = if (item.outputsAvailable) View.VISIBLE else View.GONE
+            holder.b.btnOutputs.setBackgroundResource(
+                if (item.outputsMultiActive) R.drawable.bg_quick_btn_active else R.drawable.bg_quick_btn
+            )
+            holder.b.btnOutputs.imageTintList = ColorStateList.valueOf(
+                if (item.outputsMultiActive) colorAcc else colorFg
+            )
+            holder.b.btnOutputs.setOnClickListener { onOutputs(item) }
 
             holder.b.btnNight.setBackgroundResource(
                 if (item.nightMode) R.drawable.bg_quick_btn_active else R.drawable.bg_quick_btn
