@@ -3,13 +3,10 @@
 Android-приложение для поиска колонок **YaJarvis** в домашней сети, управления мультирумом, стереопарами и воспроизведением, а также открытия веб-панели прямо внутри приложения (`WebView`), оформленное в цветах панели YaJarvis.
 
 <p align="center">
-  <img src="docs/speakers-list.jpg" width="250" alt="Список колонок YaJarvis с текущим треком, версией ядра и статусом ведомой колонки" />
-  <img src="docs/stereo-picker.jpg" width="250" alt="Настройка стереопары L/R, синхронизации громкости и проверки каналов" />
-  <img src="docs/settings.jpg" width="250" alt="Настройки YaJarvis Hub" />
-</p>
-<p align="center">
-  <img src="docs/media-widget.jpg" width="290" alt="Медиакарточка в шторке и виджет на рабочем столе" />
-  <img src="docs/share-dialog.jpg" width="290" alt="Отправка ссылки на колонку через меню Поделиться" />
+  <img src="docs/speakers-list.jpg" width="200" alt="Список колонок YaJarvis с текущим треком, версией ядра и статусом ведомой колонки" />
+  <img src="docs/stereo-picker.jpg" width="200" alt="Настройка стереопары L/R, синхронизации громкости и проверки каналов" />
+  <img src="docs/settings.jpg" width="200" alt="Настройки YaJarvis Hub" />
+   <img src="docs/share-dialog.jpg" width="200" alt="Отправка ссылки на колонку через меню Поделиться" />
 </p>
 
 ## Возможности
