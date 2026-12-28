@@ -119,6 +119,8 @@ class AudioBridgeService : Service() {
     private val clockSeq = AtomicLong(0)
     @Volatile
     private var activeWs: WebSocket? = null
+    @Volatile
+    private var activeConnKey: String = ""
     private var connectJob: Job? = null
     private var clockJob: Job? = null
     @Volatile
@@ -212,13 +214,19 @@ class AudioBridgeService : Service() {
             stopSelf()
             return
         }
-        startFg(withMic = false)
+        val connKey = "$host:$port:$token"
         wantConnected.set(true)
         if (!running.compareAndSet(false, true)) {
-            // Reconnect if settings changed while running.
+            if (activeConnKey == connKey) {
+                // Already running with identical connection settings — do not drop active audio.
+                return
+            }
+            activeConnKey = connKey
             activeWs?.close(1000, "restart")
             return
         }
+        activeConnKey = connKey
+        startFg(withMic = false)
         val aec = store.bridgeAecEnabled
         voicePlayer.setUsage(voiceUsageFor(aec))
         updateSnapshot {
@@ -257,6 +265,7 @@ class AudioBridgeService : Service() {
         cuePlayer.stop()
         activeWs?.close(1000, "stop")
         activeWs = null
+        activeConnKey = ""
         updateSnapshot {
             AudioBridgeSnapshot(
                 host = store.bridgeHost,
@@ -759,7 +768,9 @@ class AudioBridgeService : Service() {
         val openPi = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val talkPi = PendingIntent.getService(

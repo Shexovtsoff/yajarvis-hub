@@ -131,7 +131,9 @@ class MainActivity : AppCompatActivity() {
         b.bridgeInfo.setOnClickListener { showAudioBridgeDialog() }
         b.btnBridgeTalk.setOnClickListener { onBridgeTalkClick() }
         observeAudioBridge()
-        if (store.bridgeEnabled && store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()) {
+        if (store.bridgeEnabled && !AudioBridgeService.state.value.running &&
+            store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()
+        ) {
             AudioBridgeService.start(this)
         }
 
