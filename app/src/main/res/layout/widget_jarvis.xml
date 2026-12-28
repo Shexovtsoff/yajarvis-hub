@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/jarvisWidgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_jarvis_widget"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp">
+
+    <ImageView
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_jarvis_mic_circle"
+        android:contentDescription="@string/jarvis_widget_label"
+        android:padding="9dp"
+        android:src="@drawable/ic_mic"
+        android:tint="@color/yj_bg0" />
+
+    <TextView
+        android:id="@+id/tvJarvisWidgetTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Джарвис"
+        android:textColor="@color/yj_fg"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+</LinearLayout>

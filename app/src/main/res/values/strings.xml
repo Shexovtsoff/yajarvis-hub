@@ -14,4 +14,6 @@
     <string name="url_copied">Адрес скопирован</string>
     <string name="scan_all_subnets">Авто (mDNS)</string>
     <string name="volume_login_required">Войдите в панель колонки для управления громкостью</string>
+    <string name="jarvis_widget_label">Джарвис (голос)</string>
+    <string name="jarvis_widget_desc">Открывает всплывающее окно вызова Джарвиса через AudioBridge</string>
 </resources>

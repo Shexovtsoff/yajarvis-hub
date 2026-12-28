@@ -73,6 +73,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.YaJarvisShareDialog" />
 
+        <activity
+            android:name=".JarvisDialogActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.YaJarvisShareDialog" />
+
         <service
             android:name=".MediaPlaybackService"
             android:exported="false"
@@ -103,6 +111,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_speaker_info" />
+        </receiver>
+
+        <receiver
+            android:name=".JarvisVoiceWidgetProvider"
+            android:exported="true"
+            android:label="@string/jarvis_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_jarvis_info" />
         </receiver>
 
         <provider
