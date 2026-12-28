@@ -466,9 +466,6 @@ class AudioBridgeService : Service() {
                     }
                 }
                 refreshNotification()
-                if (playing) {
-                    syncBridgeMediaIfEnabled()
-                }
             }
             "busy" -> {
                 val byId = evt.optString("by_node_id", "").ifBlank { null }
@@ -492,9 +489,6 @@ class AudioBridgeService : Service() {
                 }
                 emitToast(msg)
                 refreshNotification()
-                if (playing) {
-                    syncBridgeMediaIfEnabled()
-                }
             }
             "state" -> {
                 val dlg = evt.optString("dialog", "")
@@ -540,9 +534,6 @@ class AudioBridgeService : Service() {
                     }
                 }
                 refreshNotification()
-                if (playing) {
-                    syncBridgeMediaIfEnabled()
-                }
             }
             "music" -> {
                 val playing = evt.optBoolean("playing", false)
