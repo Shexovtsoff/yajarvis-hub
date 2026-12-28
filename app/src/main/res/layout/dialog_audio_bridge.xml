@@ -105,14 +105,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:checked="true"
-            android:text="Медиакнопки и обложка при подключении"
+            android:text="Приоритет плеера для этой колонки"
             android:textColor="@color/yj_fg"
             android:textSize="14sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Показывает системный плеер в шторке и на экране блокировки (с перемоткой и обложкой), пока телефон подключён к мосту."
+            android:text="Пока телефон подключён как виртуальная колонка, обложка и кнопки плеера привязаны только к ней. Если не подключён — показывается играющая колонка."
             android:textColor="@color/yj_fg3"
             android:textSize="11.5sp" />
 

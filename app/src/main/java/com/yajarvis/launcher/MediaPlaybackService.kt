@@ -709,12 +709,28 @@ class MediaPlaybackService : Service() {
         const val EXTRA_BASE_URL = "base_url"
         const val EXTRA_SPEAKER_NAME = "speaker_name"
 
+        private fun bridgePriorityHost(context: Context): String {
+            val st = AudioBridgeService.state.value
+            if (!st.connected) return ""
+            if (!SecretStore(context).bridgeMediaControlsEnabled) return ""
+            return st.host.trim()
+        }
+
+        private fun matchesHost(baseUrl: String, host: String): Boolean {
+            if (host.isBlank() || baseUrl.isBlank()) return false
+            return baseUrl.contains("://$host:", ignoreCase = true) ||
+                baseUrl.endsWith("://$host", ignoreCase = true) ||
+                baseUrl.equals("http://$host", ignoreCase = true)
+        }
+
         fun syncIfPlaying(context: Context, speaker: SpeakerItem) {
             syncIfPlaying(context, speaker.id, speaker.baseUrl, speaker.displayName)
         }
 
         fun syncIfPlaying(context: Context, speakerId: String, baseUrl: String, speakerName: String) {
             if (!SecretStore(context).mediaNotificationEnabled || baseUrl.isBlank()) return
+            val pinnedHost = bridgePriorityHost(context)
+            if (pinnedHost.isNotBlank() && !matchesHost(baseUrl, pinnedHost)) return
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_SYNC
                 putExtra(EXTRA_SPEAKER_ID, speakerId)
@@ -729,6 +745,8 @@ class MediaPlaybackService : Service() {
         fun syncSpeakerIfPlayingNow(context: Context, speakerId: String, baseUrl: String, speakerName: String) {
             val appCtx = context.applicationContext
             if (!SecretStore(appCtx).mediaNotificationEnabled || baseUrl.isBlank()) return
+            val pinnedHost = bridgePriorityHost(appCtx)
+            if (pinnedHost.isNotBlank() && !matchesHost(baseUrl, pinnedHost)) return
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 val quick = SpeakerApi.fetchQuickStatus(baseUrl)
                 if (quick != null && quick.playing && !quick.paused) {

@@ -181,8 +181,6 @@ class AudioBridgeService : Service() {
                 }
                 if (store.bridgeMediaControlsEnabled && _state.value.connected && _state.value.musicPlaying) {
                     syncBridgeMediaIfEnabled()
-                } else if (!store.bridgeMediaControlsEnabled) {
-                    stopBridgeMediaIfMatching()
                 }
                 refreshNotification()
                 return START_STICKY
@@ -587,18 +585,6 @@ class AudioBridgeService : Service() {
         if (!store.bridgeMediaControlsEnabled || !store.mediaNotificationEnabled) return
         val (id, baseUrl, name) = resolveBridgeSpeakerTarget() ?: return
         MediaPlaybackService.syncIfPlaying(this, id, baseUrl, name)
-    }
-
-    private fun stopBridgeMediaIfMatching() {
-        val host = store.bridgeHost.trim()
-        if (host.isBlank()) return
-        val cur = MediaPlaybackService.currentSpeaker() ?: return
-        val matchesHost = cur.id == "bridge:$host" ||
-            cur.baseUrl.contains("://$host:", ignoreCase = true) ||
-            cur.baseUrl.endsWith("://$host", ignoreCase = true)
-        if (matchesHost) {
-            MediaPlaybackService.stopService(this)
-        }
     }
 
     private fun toggleTrigger() {
