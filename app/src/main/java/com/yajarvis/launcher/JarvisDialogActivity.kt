@@ -175,7 +175,8 @@ class JarvisDialogActivity : AppCompatActivity() {
         if (!configured) return
         b.tvDlgStatus.text = when {
             snap.isBusyByOther -> "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
-            snap.connected && snap.micActive -> snap.statusText
+            snap.connected && snap.micActive ->
+                if (snap.aecActive) "${snap.statusText} · AEC" else snap.statusText
             snap.connected -> "Готов · ответ: ${AudioBridgeProtocol.replyTargetLabel(snap.replyTarget)}"
             else -> snap.statusText
         }

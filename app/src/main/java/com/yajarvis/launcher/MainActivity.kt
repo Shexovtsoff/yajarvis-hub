@@ -341,7 +341,8 @@ class MainActivity : AppCompatActivity() {
                 "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
             snap.running && snap.connected -> {
                 val route = AudioBridgeProtocol.replyTargetLabel(snap.replyTarget)
-                "${snap.statusText} · ответ: $route"
+                val aecTag = if (snap.micActive && snap.aecActive) " · AEC" else ""
+                "${snap.statusText}$aecTag · ответ: $route"
             }
             snap.running -> snap.statusText
             store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank() ->
@@ -426,6 +427,7 @@ class MainActivity : AppCompatActivity() {
         vb.etBridgePort.setText(store.bridgePort.toString())
         vb.etBridgeToken.setText(store.bridgeToken)
         vb.swBridgeSpeaker.isChecked = store.bridgeSpeakerEnabled
+        vb.swBridgeAec.isChecked = store.bridgeAecEnabled
         when (store.bridgeReplyTarget) {
             "station" -> vb.rbReplyStation.isChecked = true
             "both" -> vb.rbReplyBoth.isChecked = true
@@ -433,7 +435,12 @@ class MainActivity : AppCompatActivity() {
             else -> vb.rbReplySelf.isChecked = true
         }
         val cur = AudioBridgeService.state.value
-        vb.tvBridgeDiagStatus.text = "Статус: ${cur.statusText}"
+        val aecNote = when {
+            cur.micActive && cur.aecActive -> " · AEC активен"
+            cur.micActive && cur.aecEnabled -> " · AEC недоступен"
+            else -> ""
+        }
+        vb.tvBridgeDiagStatus.text = "Статус: ${cur.statusText}$aecNote"
         vb.btnBridgeDisconnect.visibility = if (cur.running || store.bridgeEnabled) View.VISIBLE else View.GONE
 
         val dlg = MaterialAlertDialogBuilder(this)
@@ -459,6 +466,7 @@ class MainActivity : AppCompatActivity() {
                 store.bridgeToken = token
                 store.bridgeReplyTarget = reply
                 store.bridgeSpeakerEnabled = vb.swBridgeSpeaker.isChecked
+                store.bridgeAecEnabled = vb.swBridgeAec.isChecked
                 store.bridgeEnabled = true
                 if (connChanged || !AudioBridgeService.state.value.running) {
                     AudioBridgeService.start(this)

@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -64,6 +66,9 @@ data class AudioBridgeSnapshot(
     val busyById: String? = null,
     val busyByName: String? = null,
     val micActive: Boolean = false,
+    val aecEnabled: Boolean = true,
+    val aecActive: Boolean = false,
+    val nsActive: Boolean = false,
     val musicPlaying: Boolean = false,
     val statusText: String = "Отключено",
     val errorText: String = "",
@@ -87,9 +92,15 @@ class AudioBridgeService : Service() {
         .build()
 
     private val voicePlayer = AudioBridgePlayer(
-        AudioAttributes.USAGE_ASSISTANT,
+        AudioAttributes.USAGE_VOICE_COMMUNICATION,
         AudioAttributes.CONTENT_TYPE_SPEECH,
     )
+    private var audioManager: AudioManager? = null
+    private val commLock = Any()
+    private var commModeActive = false
+    private var prevAudioMode: Int = AudioManager.MODE_NORMAL
+    private var prevSpeakerphoneOn: Boolean = false
+    private var commDeviceChanged = false
     private val musicPlayer = AudioBridgePlayer(
         AudioAttributes.USAGE_MEDIA,
         AudioAttributes.CONTENT_TYPE_MUSIC,
@@ -124,6 +135,8 @@ class AudioBridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         store = SecretStore(this)
+        audioManager = getSystemService(AudioManager::class.java)
+        voicePlayer.setUsage(voiceUsageFor(store.bridgeAecEnabled))
         ensureChannel()
     }
 
@@ -146,11 +159,17 @@ class AudioBridgeService : Service() {
                 return START_STICKY
             }
             ACTION_CONFIG_CHANGED -> {
+                val aec = store.bridgeAecEnabled
+                voicePlayer.setUsage(voiceUsageFor(aec))
+                if (!aec) exitCommMode()
                 sendConfigUpdate()
                 updateSnapshot {
                     it.copy(
                         replyTarget = store.bridgeReplyTarget,
                         speakerEnabled = store.bridgeSpeakerEnabled,
+                        aecEnabled = aec,
+                        aecActive = if (aec) it.aecActive else false,
+                        nsActive = if (aec) it.nsActive else false,
                     )
                 }
                 if (!store.bridgeSpeakerEnabled) {
@@ -200,6 +219,8 @@ class AudioBridgeService : Service() {
             activeWs?.close(1000, "restart")
             return
         }
+        val aec = store.bridgeAecEnabled
+        voicePlayer.setUsage(voiceUsageFor(aec))
         updateSnapshot {
             it.copy(
                 running = true,
@@ -208,6 +229,9 @@ class AudioBridgeService : Service() {
                 port = port,
                 replyTarget = store.bridgeReplyTarget,
                 speakerEnabled = store.bridgeSpeakerEnabled,
+                aecEnabled = aec,
+                aecActive = false,
+                nsActive = false,
                 statusText = "Подключение…",
                 errorText = "",
             )
@@ -227,6 +251,7 @@ class AudioBridgeService : Service() {
         clockJob?.cancel()
         clockJob = null
         mic.stop()
+        exitCommMode()
         voicePlayer.stop()
         musicPlayer.stop()
         cuePlayer.stop()
@@ -238,6 +263,7 @@ class AudioBridgeService : Service() {
                 port = store.bridgePort,
                 replyTarget = store.bridgeReplyTarget,
                 speakerEnabled = store.bridgeSpeakerEnabled,
+                aecEnabled = store.bridgeAecEnabled,
                 statusText = "Отключено",
             )
         }
@@ -548,8 +574,17 @@ class AudioBridgeService : Service() {
 
     private fun sendActualTrigger() {
         val ws = activeWs ?: return
+        val aec = store.bridgeAecEnabled
+        voicePlayer.setUsage(voiceUsageFor(aec))
         startFg(withMic = true)
-        if (!mic.start()) return
+        if (aec) enterCommMode()
+        val started = mic.start(aecEnabled = aec) { fxAec, fxNs ->
+            updateSnapshot { it.copy(aecActive = fxAec, nsActive = fxNs) }
+        }
+        if (!started) {
+            exitCommMode()
+            return
+        }
         inOwnDialog = true
         val route = store.bridgeReplyTarget
         sendJson(ws, JSONObject().put("type", "trigger").put("reply_target", route))
@@ -560,6 +595,7 @@ class AudioBridgeService : Service() {
                 busy = true,
                 busyById = myNodeId,
                 busyByName = myNodeName,
+                aecEnabled = aec,
                 statusText = "Слушаю…",
                 errorText = "",
             )
@@ -615,8 +651,75 @@ class AudioBridgeService : Service() {
 
     private fun stopMicInternal() {
         mic.stop()
+        exitCommMode()
+        updateSnapshot { it.copy(aecActive = false, nsActive = false) }
         if (running.get()) {
             startFg(withMic = false)
+        }
+    }
+
+    private fun voiceUsageFor(aec: Boolean): Int =
+        if (aec) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT
+
+    private fun enterCommMode() {
+        synchronized(commLock) {
+            if (commModeActive || !store.bridgeAecEnabled) return
+            val am = audioManager ?: return
+            runCatching {
+                prevAudioMode = am.mode
+                @Suppress("DEPRECATION")
+                prevSpeakerphoneOn = am.isSpeakerphoneOn
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                commModeActive = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val devices = am.availableCommunicationDevices
+                    val hasExternal = devices.any { dev ->
+                        dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                    }
+                    if (!hasExternal) {
+                        val speaker = devices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+                        if (speaker != null) {
+                            commDeviceChanged = am.setCommunicationDevice(speaker)
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val hasHeadset = am.isWiredHeadsetOn || am.isBluetoothScoOn || am.isBluetoothA2dpOn
+                    if (!hasHeadset) {
+                        @Suppress("DEPRECATION")
+                        am.isSpeakerphoneOn = true
+                        commDeviceChanged = true
+                    }
+                }
+            }
+        }
+    }
+
+    private fun exitCommMode() {
+        synchronized(commLock) {
+            if (!commModeActive) return
+            val am = audioManager ?: return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (commDeviceChanged) {
+                        am.clearCommunicationDevice()
+                    }
+                } else if (commDeviceChanged) {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = prevSpeakerphoneOn
+                }
+                am.mode = prevAudioMode
+            }
+            commDeviceChanged = false
+            commModeActive = false
         }
     }
 
@@ -673,10 +776,11 @@ class AudioBridgeService : Service() {
         )
         val title = snap.nodeName.ifBlank { "Телефон (AudioBridge)" }
         val talkLabel = if (snap.micActive) "Стоп" else "Джарвис"
+        val contentText = if (snap.micActive && snap.aecActive) "${snap.statusText} · AEC" else snap.statusText
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_output_cast)
             .setContentTitle(title)
-            .setContentText(snap.statusText)
+            .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)

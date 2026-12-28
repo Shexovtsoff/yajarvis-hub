@@ -82,6 +82,23 @@
             android:textColor="@color/yj_fg"
             android:textSize="14sp" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swBridgeAec"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:checked="true"
+            android:text="Подавление эха и шума (AEC/NS)"
+            android:textColor="@color/yj_fg"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Включает встроенные в Android AEC, шумоподавление, AGC и режим связи на время диалога."
+            android:textColor="@color/yj_fg3"
+            android:textSize="11.5sp" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

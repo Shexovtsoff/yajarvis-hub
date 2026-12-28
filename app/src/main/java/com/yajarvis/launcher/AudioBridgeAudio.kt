@@ -6,6 +6,9 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,21 +20,28 @@ import java.util.concurrent.atomic.AtomicInteger
  * плюс `AudioRecord` (16 кГц моно PCM s16le, 20 мс чанки) строго на время диалога.
  */
 class AudioBridgePlayer(
-    private val usage: Int,
+    initialUsage: Int,
     private val contentType: Int,
     private val maxQueueFrames: Int = 120,
 ) {
+    @Volatile
+    private var usage: Int = initialUsage
     private val queue = LinkedBlockingQueue<Chunk>(maxQueueFrames)
     private val running = AtomicBoolean(false)
     private val lock = Any()
     private var track: AudioTrack? = null
     private var rate = 0
     private var channels = 0
+    private var trackUsage = -1
     @Volatile
     private var gain = 1.0f
     private var worker: Thread? = null
 
     private class Chunk(val rate: Int, val channels: Int, val pcm: ByteArray)
+
+    fun setUsage(newUsage: Int) {
+        usage = newUsage
+    }
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -86,12 +96,14 @@ class AudioBridgePlayer(
             } catch (_: InterruptedException) {
                 continue
             } ?: continue
+            val targetUsage = usage
             val t = synchronized(lock) {
-                if (chunk.rate != rate || chunk.channels != channels || track == null) {
+                if (chunk.rate != rate || chunk.channels != channels || targetUsage != trackUsage || track == null) {
                     releaseTrackLocked()
-                    track = openTrack(chunk.rate, chunk.channels)
+                    track = openTrack(chunk.rate, chunk.channels, targetUsage)
                     rate = chunk.rate
                     channels = chunk.channels
+                    trackUsage = targetUsage
                 }
                 track
             } ?: continue
@@ -103,14 +115,14 @@ class AudioBridgePlayer(
         }
     }
 
-    private fun openTrack(sampleRate: Int, channelCount: Int): AudioTrack? = runCatching {
+    private fun openTrack(sampleRate: Int, channelCount: Int, targetUsage: Int): AudioTrack? = runCatching {
         val chMask = if (channelCount == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, chMask, AudioFormat.ENCODING_PCM_16BIT)
         val bufBytes = maxOf(minBuf * 2, sampleRate * channelCount * 2 / 5)
         AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(usage)
+                    .setUsage(targetUsage)
                     .setContentType(contentType)
                     .build()
             )
@@ -141,6 +153,7 @@ class AudioBridgePlayer(
         track = null
         rate = 0
         channels = 0
+        trackUsage = -1
     }
 }
 
@@ -153,7 +166,10 @@ class AudioBridgeMic(
     private var thread: Thread? = null
 
     @SuppressLint("MissingPermission")
-    fun start(): Boolean {
+    fun start(
+        aecEnabled: Boolean = true,
+        onEffectsState: ((aec: Boolean, ns: Boolean) -> Unit)? = null,
+    ): Boolean {
         if (!recording.compareAndSet(false, true)) return true
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE,
@@ -165,10 +181,15 @@ class AudioBridgeMic(
             onError("Не удалось инициализировать микрофон")
             return false
         }
+        val source = if (aecEnabled) {
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        } else {
+            MediaRecorder.AudioSource.MIC
+        }
         val bufSize = maxOf(minBuf * 2, CHUNK_BYTES * 6)
         val rec = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                source,
                 MIC_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -189,6 +210,38 @@ class AudioBridgeMic(
             onError("Микрофон недоступен")
             return false
         }
+        var aec: AcousticEchoCanceler? = null
+        var ns: NoiseSuppressor? = null
+        var agc: AutomaticGainControl? = null
+        var aecActive = false
+        var nsActive = false
+        if (aecEnabled) {
+            val sessionId = rec.audioSessionId
+            if (AcousticEchoCanceler.isAvailable()) {
+                aec = runCatching {
+                    AcousticEchoCanceler.create(sessionId)?.also { fx ->
+                        fx.enabled = true
+                        aecActive = fx.enabled
+                    }
+                }.getOrNull()
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                ns = runCatching {
+                    NoiseSuppressor.create(sessionId)?.also { fx ->
+                        fx.enabled = true
+                        nsActive = fx.enabled
+                    }
+                }.getOrNull()
+            }
+            if (AutomaticGainControl.isAvailable()) {
+                agc = runCatching {
+                    AutomaticGainControl.create(sessionId)?.also { fx ->
+                        fx.enabled = true
+                    }
+                }.getOrNull()
+            }
+        }
+        onEffectsState?.invoke(aecActive, nsActive)
         thread = Thread({
             val buf = ByteArray(CHUNK_BYTES)
             try {
@@ -208,9 +261,13 @@ class AudioBridgeMic(
             } catch (_: Throwable) {
                 // Stop cleanly when released.
             } finally {
+                runCatching { aec?.release() }
+                runCatching { ns?.release() }
+                runCatching { agc?.release() }
                 runCatching { rec.stop() }
                 runCatching { rec.release() }
                 recording.set(false)
+                onEffectsState?.invoke(false, false)
             }
         }, "ab-mic").apply {
             isDaemon = true
