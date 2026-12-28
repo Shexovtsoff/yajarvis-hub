@@ -12,6 +12,19 @@
     android:paddingVertical="10dp">
 
     <ImageView
+        android:id="@+id/ivDragGrip"
+        android:layout_width="28dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="-6dp"
+        android:layout_marginEnd="2dp"
+        android:contentDescription="Переместить"
+        android:paddingHorizontal="5dp"
+        android:paddingVertical="9dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_drag_handle"
+        android:visibility="gone" />
+
+    <ImageView
         android:id="@+id/ivDeviceIcon"
         android:layout_width="22dp"
         android:layout_height="22dp"

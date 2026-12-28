@@ -74,6 +74,8 @@ data class OutputDeviceItem(
     val online: Boolean = false,
     val active: Boolean = false,
     val channel: String = "",
+    val model: String = "",
+    val icon: String = "",
 )
 
 data class OutputsSnapshot(
@@ -492,6 +494,8 @@ object SpeakerApi {
                 online = online,
                 active = o.optBoolean("active", false),
                 channel = optNullableString(o, "channel"),
+                model = optNullableString(o, "model"),
+                icon = optNullableString(o, "icon"),
             )
         }
         val activeIdsArr = obj.optJSONArray("active_ids")
@@ -585,6 +589,9 @@ object SpeakerApi {
 
     internal fun buildOutputLeaveFollowerPayload(): String =
         JSONObject().put("leave_follower", true).toString()
+
+    internal fun buildOutputOrderPayload(order: List<String>): String =
+        JSONObject().put("order", org.json.JSONArray(order)).toString()
 
     fun sendOutputCommand(baseUrl: String, payloadJson: String): OutputsCommandResult {
         val resp = postJsonWithCookie(baseUrl, "/api/audio-bridge/output", payloadJson, OUTPUT_CMD_TIMEOUT_MS)

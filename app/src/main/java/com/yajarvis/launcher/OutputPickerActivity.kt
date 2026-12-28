@@ -8,7 +8,9 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -372,7 +374,23 @@ class OutputPickerActivity : AppCompatActivity() {
                 contentContainer.addView(makeMergedStereoCard(snap, stereoPartnerItem, locked))
             }
             if (otherPhysicalOutputs.isNotEmpty()) {
-                contentContainer.addView(makeDeviceCard(otherPhysicalOutputs, snap.isFollower, locked))
+                contentContainer.addView(
+                    makeDeviceCard(
+                        items = otherPhysicalOutputs,
+                        isFollower = snap.isFollower,
+                        locked = locked,
+                        onReorder = { reordered ->
+                            val stereoHead = if (stereoPartnerItem != null) {
+                                listOf("station", "house:${stereoPartnerItem.houseId}")
+                            } else {
+                                emptyList()
+                            }
+                            applyLocalReorderAndSend(
+                                stereoHead + reordered.map { it.id } + virtualOutputs.map { it.id },
+                            )
+                        },
+                    ),
+                )
             }
             if (mergeTargetPeer != null) {
                 val mergeBtn = MaterialButton(this).apply {
@@ -412,7 +430,69 @@ class OutputPickerActivity : AppCompatActivity() {
             if (showGroupHeaders) {
                 contentContainer.addView(makeGroupLabel("ВИРТУАЛЬНЫЕ КОЛОНКИ", topMarginDp = 12))
             }
-            contentContainer.addView(makeDeviceCard(virtualOutputs, snap.isFollower, locked))
+            contentContainer.addView(
+                makeDeviceCard(
+                    items = virtualOutputs,
+                    isFollower = snap.isFollower,
+                    locked = locked,
+                    onReorder = { reordered ->
+                        val stereoHead = if (stereoPartnerItem != null) {
+                            listOf("station", "house:${stereoPartnerItem.houseId}")
+                        } else {
+                            emptyList()
+                        }
+                        applyLocalReorderAndSend(
+                            stereoHead + otherPhysicalOutputs.map { it.id } + reordered.map { it.id },
+                        )
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun applyLocalReorderAndSend(order: List<String>) {
+        val cur = snapshot ?: return
+        val byId = cur.outputs.associateBy { it.id }
+        val nextList = mutableListOf<OutputDeviceItem>()
+        for (id in order) {
+            byId[id]?.let { nextList += it }
+        }
+        for (item in cur.outputs) {
+            if (nextList.none { it.id == item.id }) nextList += item
+        }
+        snapshot = cur.copy(outputs = nextList)
+        sendCommand(SpeakerApi.buildOutputOrderPayload(order))
+    }
+
+    private fun modelLabel(model: String): String = when (model.trim().lowercase()) {
+        "mini1" -> "Станция Мини"
+        "mini2" -> "Станция Мини 2"
+        "mini3" -> "Станция Мини 3"
+        "mini3pro" -> "Станция Мини 3 Про"
+        "lite" -> "Станция Лайт"
+        "lite2" -> "Станция Лайт 2"
+        "midi" -> "Станция Миди"
+        "station1" -> "Станция 1"
+        "station2" -> "Станция 2"
+        "station3" -> "Станция 3"
+        "max" -> "Станция Макс"
+        "street" -> "Станция Стрит"
+        "fiero" -> "Fiero Hi"
+        "hub" -> "Умный хаб"
+        "jbl" -> "JBL Link"
+        else -> ""
+    }
+
+    private fun iconResFor(item: OutputDeviceItem): Int {
+        if (item.kind == "station" || item.kind == "house") {
+            return R.drawable.ic_speaker_device
+        }
+        return when (item.icon.trim().lowercase()) {
+            "phone", "телефон", "смартфон", "smartphone" -> R.drawable.ic_phone_device
+            "headphones", "наушники" -> R.drawable.ic_headphones_device
+            "tv", "телевизор", "тв" -> R.drawable.ic_tv_device
+            "speaker", "колонка" -> R.drawable.ic_speaker_device
+            else -> R.drawable.ic_virtual_device
         }
     }
 
@@ -794,14 +874,23 @@ class OutputPickerActivity : AppCompatActivity() {
         items: List<OutputDeviceItem>,
         isFollower: Boolean,
         locked: Boolean,
+        onReorder: ((List<OutputDeviceItem>) -> Unit)? = null,
     ): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(this@OutputPickerActivity, R.drawable.bg_output_card)
+            clipChildren = false
+            clipToPadding = false
         }
+        val canDrag = items.size > 1 && onReorder != null && !locked
+        val workingItems = items.toMutableList()
+        val rowViews = mutableListOf<View>()
+        val origBackgrounds = mutableListOf<android.graphics.drawable.Drawable?>()
+
         items.forEachIndexed { idx, item ->
             if (idx > 0) card.addView(makeDivider())
             val row = LayoutInflater.from(this).inflate(R.layout.item_output_device, card, false)
+            val grip = row.findViewById<ImageView>(R.id.ivDragGrip)
             val icon = row.findViewById<ImageView>(R.id.ivDeviceIcon)
             val label = row.findViewById<TextView>(R.id.tvDeviceLabel)
             val badge = row.findViewById<TextView>(R.id.tvChannelBadge)
@@ -809,13 +898,10 @@ class OutputPickerActivity : AppCompatActivity() {
             val box = row.findViewById<FrameLayout>(R.id.checkboxBox)
             val check = row.findViewById<ImageView>(R.id.ivCheckMark)
 
-            icon.setImageResource(
-                if (item.kind == "station" || item.kind == "house") {
-                    R.drawable.ic_speaker_device
-                } else {
-                    R.drawable.ic_virtual_device
-                }
-            )
+            grip.visibility = if (items.size > 1 && onReorder != null) View.VISIBLE else View.GONE
+            grip.alpha = if (canDrag) 0.9f else 0.35f
+
+            icon.setImageResource(iconResFor(item))
             label.text = item.label
             if (item.channel == "L" || item.channel == "R") {
                 badge.visibility = View.VISIBLE
@@ -823,8 +909,10 @@ class OutputPickerActivity : AppCompatActivity() {
             } else {
                 badge.visibility = View.GONE
             }
+            val modelHint = if (item.group != "virtual") modelLabel(item.model) else ""
             val subText = when {
                 !item.online -> "не в сети"
+                modelHint.isNotEmpty() -> modelHint
                 item.sub.isNotBlank() -> item.sub
                 else -> ""
             }
@@ -841,6 +929,81 @@ class OutputPickerActivity : AppCompatActivity() {
                 if (!item.online || isFollower || busy || checkingAudio) return@setOnClickListener
                 sendCommand(SpeakerApi.buildOutputTogglePayload(item.id))
             }
+
+            if (canDrag) {
+                var startRawY = 0f
+                var fromIdx = -1
+                var targetIdx = -1
+                var stepPx = 1f
+                grip.setOnTouchListener { _, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            fromIdx = rowViews.indexOf(row)
+                            if (fromIdx < 0) return@setOnTouchListener false
+                            targetIdx = fromIdx
+                            startRawY = ev.rawY
+                            stepPx = if (rowViews.size >= 2) {
+                                (rowViews[1].top - rowViews[0].top).toFloat().coerceAtLeast(row.height.toFloat())
+                            } else {
+                                row.height.toFloat().coerceAtLeast(1f)
+                            }
+                            row.parent?.requestDisallowInterceptTouchEvent(true)
+                            scrollContent.requestDisallowInterceptTouchEvent(true)
+                            row.elevation = dp(8).toFloat()
+                            row.translationZ = dp(8).toFloat()
+                            row.setBackgroundColor(getColor(R.color.yj_raise2))
+                            row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (fromIdx < 0) return@setOnTouchListener false
+                            val dy = ev.rawY - startRawY
+                            row.translationY = dy
+                            val nextTarget = (fromIdx + Math.round(dy / stepPx))
+                                .coerceIn(0, rowViews.size - 1)
+                            if (nextTarget != targetIdx) {
+                                targetIdx = nextTarget
+                                rowViews.forEachIndexed { i, v ->
+                                    if (i == fromIdx) return@forEachIndexed
+                                    val shift = when {
+                                        fromIdx < i && i <= targetIdx -> -stepPx
+                                        targetIdx <= i && i < fromIdx -> stepPx
+                                        else -> 0f
+                                    }
+                                    v.animate().translationY(shift).setDuration(120).start()
+                                }
+                                row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            row.parent?.requestDisallowInterceptTouchEvent(false)
+                            scrollContent.requestDisallowInterceptTouchEvent(false)
+                            val f = fromIdx
+                            val t = targetIdx
+                            fromIdx = -1
+                            targetIdx = -1
+                            rowViews.forEachIndexed { i, v ->
+                                v.animate().cancel()
+                                v.translationY = 0f
+                                v.elevation = 0f
+                                v.translationZ = 0f
+                                v.background = origBackgrounds[i]
+                            }
+                            if (ev.actionMasked == MotionEvent.ACTION_UP && f >= 0 && t >= 0 && f != t) {
+                                val moved = workingItems.removeAt(f)
+                                workingItems.add(t, moved)
+                                onReorder?.invoke(workingItems.toList())
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+
+            rowViews += row
+            origBackgrounds += row.background
             card.addView(row)
         }
         return card
