@@ -478,16 +478,17 @@ class MediaPlaybackService : Service() {
             else -> PlaybackState.STATE_STOPPED
         }
         val speed = if (stateCode == PlaybackState.STATE_PLAYING) 1f else 0f
+        var actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_STOP
+        if (snap.durationSec > 0.0) {
+            actions = actions or PlaybackState.ACTION_SEEK_TO
+        }
         val stateBuilder = PlaybackState.Builder()
-            .setActions(
-                PlaybackState.ACTION_PLAY or
-                    PlaybackState.ACTION_PAUSE or
-                    PlaybackState.ACTION_PLAY_PAUSE or
-                    PlaybackState.ACTION_SKIP_TO_NEXT or
-                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackState.ACTION_STOP or
-                    PlaybackState.ACTION_SEEK_TO
-            )
+            .setActions(actions)
             .setState(stateCode, (snap.positionSec * 1000.0).toLong().coerceAtLeast(0L), speed)
         if (snap.canLike) {
             stateBuilder.addCustomAction(

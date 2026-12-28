@@ -430,6 +430,7 @@ class MainActivity : AppCompatActivity() {
         vb.etBridgeToken.setText(store.bridgeToken)
         vb.swBridgeSpeaker.isChecked = store.bridgeSpeakerEnabled
         vb.swBridgeAec.isChecked = store.bridgeAecEnabled
+        vb.swBridgeMediaCard.isChecked = store.bridgeMediaControlsEnabled
         when (store.bridgeReplyTarget) {
             "station" -> vb.rbReplyStation.isChecked = true
             "both" -> vb.rbReplyBoth.isChecked = true
@@ -469,6 +470,7 @@ class MainActivity : AppCompatActivity() {
                 store.bridgeReplyTarget = reply
                 store.bridgeSpeakerEnabled = vb.swBridgeSpeaker.isChecked
                 store.bridgeAecEnabled = vb.swBridgeAec.isChecked
+                store.bridgeMediaControlsEnabled = vb.swBridgeMediaCard.isChecked
                 store.bridgeEnabled = true
                 if (connChanged || !AudioBridgeService.state.value.running) {
                     AudioBridgeService.start(this)

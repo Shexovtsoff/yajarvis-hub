@@ -179,6 +179,11 @@ class AudioBridgeService : Service() {
                     voicePlayer.clear()
                     cuePlayer.clear()
                 }
+                if (store.bridgeMediaControlsEnabled && _state.value.connected && _state.value.musicPlaying) {
+                    syncBridgeMediaIfEnabled()
+                } else if (!store.bridgeMediaControlsEnabled) {
+                    stopBridgeMediaIfMatching()
+                }
                 refreshNotification()
                 return START_STICKY
             }
@@ -437,6 +442,9 @@ class AudioBridgeService : Service() {
                     )
                 }
                 refreshNotification()
+                if (playing) {
+                    syncBridgeMediaIfEnabled()
+                }
             }
             "mic_status" -> {
                 val available = evt.optBoolean("available", true)
@@ -458,6 +466,9 @@ class AudioBridgeService : Service() {
                     }
                 }
                 refreshNotification()
+                if (playing) {
+                    syncBridgeMediaIfEnabled()
+                }
             }
             "busy" -> {
                 val byId = evt.optString("by_node_id", "").ifBlank { null }
@@ -481,6 +492,9 @@ class AudioBridgeService : Service() {
                 }
                 emitToast(msg)
                 refreshNotification()
+                if (playing) {
+                    syncBridgeMediaIfEnabled()
+                }
             }
             "state" -> {
                 val dlg = evt.optString("dialog", "")
@@ -526,14 +540,23 @@ class AudioBridgeService : Service() {
                     }
                 }
                 refreshNotification()
+                if (playing) {
+                    syncBridgeMediaIfEnabled()
+                }
             }
             "music" -> {
                 val playing = evt.optBoolean("playing", false)
                 updateSnapshot { it.copy(musicPlaying = playing) }
+                if (playing) {
+                    syncBridgeMediaIfEnabled()
+                } else {
+                    MediaPlaybackService.requestImmediateRefresh()
+                }
             }
             "stream_start" -> {
-                if (evt.optString("stream") == "voice") {
-                    musicPlayer.setGain(0.22f)
+                when (evt.optString("stream")) {
+                    "voice" -> musicPlayer.setGain(0.22f)
+                    "music" -> syncBridgeMediaIfEnabled()
                 }
             }
             "stream_stop" -> {
@@ -551,6 +574,39 @@ class AudioBridgeService : Service() {
                 updateSnapshot { it.copy(errorText = msg) }
                 emitToast(msg)
             }
+        }
+    }
+
+    private fun resolveBridgeSpeakerTarget(): Triple<String, String, String>? {
+        val host = store.bridgeHost.trim()
+        if (host.isBlank()) return null
+        val saved = store.loadSavedSpeakers().firstOrNull {
+            it.ip.equals(host, ignoreCase = true) ||
+                it.baseUrl.contains("://$host:", ignoreCase = true) ||
+                it.baseUrl.endsWith("://$host", ignoreCase = true)
+        }
+        return if (saved != null) {
+            Triple(saved.id, saved.baseUrl, saved.displayName)
+        } else {
+            Triple("bridge:$host", "http://$host:8080", myNodeName.ifBlank { host })
+        }
+    }
+
+    private fun syncBridgeMediaIfEnabled() {
+        if (!store.bridgeMediaControlsEnabled || !store.mediaNotificationEnabled) return
+        val (id, baseUrl, name) = resolveBridgeSpeakerTarget() ?: return
+        MediaPlaybackService.syncIfPlaying(this, id, baseUrl, name)
+    }
+
+    private fun stopBridgeMediaIfMatching() {
+        val host = store.bridgeHost.trim()
+        if (host.isBlank()) return
+        val cur = MediaPlaybackService.currentSpeaker() ?: return
+        val matchesHost = cur.id == "bridge:$host" ||
+            cur.baseUrl.contains("://$host:", ignoreCase = true) ||
+            cur.baseUrl.endsWith("://$host", ignoreCase = true)
+        if (matchesHost) {
+            MediaPlaybackService.stopService(this)
         }
     }
 
