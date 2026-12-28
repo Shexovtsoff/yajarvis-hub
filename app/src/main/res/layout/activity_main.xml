@@ -178,4 +178,79 @@
         </FrameLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/yj_line" />
+
+    <!-- Compact AudioBridge bar: turns the phone into a virtual speaker + Jarvis mic -->
+    <LinearLayout
+        android:id="@+id/bridgeBar"
+        android:layout_width="match_parent"
+        android:layout_height="62dp"
+        android:background="@color/yj_bg0"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp">
+
+        <View
+            android:id="@+id/bridgeDot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:background="@drawable/bg_bridge_dot" />
+
+        <LinearLayout
+            android:id="@+id/bridgeInfo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:id="@+id/tvBridgeTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Телефон как колонка"
+                android:textColor="@color/yj_fg"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvBridgeSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Нажмите, чтобы подключить AudioBridge"
+                android:textColor="@color/yj_fg2"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBridgeTalk"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="Джарвис"
+            android:textAllCaps="false"
+            android:textColor="@color/yj_bg0"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/yj_acc"
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_mic"
+            app:iconPadding="6dp"
+            app:iconSize="16dp"
+            app:iconTint="@color/yj_bg0" />
+    </LinearLayout>
+
 </LinearLayout>

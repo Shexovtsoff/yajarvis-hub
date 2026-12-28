@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +26,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.yajarvis.launcher.databinding.ActivityMainBinding
+import com.yajarvis.launcher.databinding.DialogAudioBridgeBinding
 import com.yajarvis.launcher.databinding.DialogSettingsBinding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,16 @@ class MainActivity : AppCompatActivity() {
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled cleanly on next notification attempt. */ }
+
+    private val micPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            AudioBridgeService.trigger(this)
+        } else {
+            Toast.makeText(this, "Разрешите доступ к микрофону для вызова Джарвиса", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private val installPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -113,6 +125,12 @@ class MainActivity : AppCompatActivity() {
         b.btnRefresh.setOnClickListener { startDiscovery() }
         b.btnSettings.setOnClickListener { showSettingsDialog() }
         b.btnNetwork.setOnClickListener { showNetworkPicker() }
+        b.bridgeInfo.setOnClickListener { showAudioBridgeDialog() }
+        b.btnBridgeTalk.setOnClickListener { onBridgeTalkClick() }
+        observeAudioBridge()
+        if (store.bridgeEnabled && store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()) {
+            AudioBridgeService.start(this)
+        }
 
         discovery = SpeakerDiscovery(this, store, scope) { items, scanning, status ->
             runOnUiThread {
@@ -261,11 +279,169 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
             .create()
+        db.btnOpenAudioBridge.setOnClickListener {
+            dialog.dismiss()
+            showAudioBridgeDialog()
+        }
         db.btnCheckAppUpdate.setOnClickListener {
             dialog.dismiss()
             checkAppUpdate(manual = true)
         }
         dialog.show()
+    }
+
+    private fun observeAudioBridge() {
+        scope.launch {
+            AudioBridgeService.state.collect { snap ->
+                renderBridgeBar(snap)
+            }
+        }
+        scope.launch {
+            AudioBridgeService.toasts.collect { msg ->
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun renderBridgeBar(snap: AudioBridgeSnapshot) {
+        val title = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон как колонка" }
+        b.tvBridgeTitle.text = title
+        val sub = when {
+            snap.running && snap.connected && snap.isBusyByOther ->
+                "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
+            snap.running && snap.connected -> {
+                val route = AudioBridgeProtocol.replyTargetLabel(snap.replyTarget)
+                "${snap.statusText} · ответ: $route"
+            }
+            snap.running -> snap.statusText
+            store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank() ->
+                "Отключено · нажмите, чтобы подключить"
+            else -> "Нажмите, чтобы подключить AudioBridge"
+        }
+        b.tvBridgeSub.text = sub
+        val dotColor = when {
+            snap.connected && snap.micActive -> R.color.yj_acc
+            snap.connected && snap.isBusyByOther -> R.color.yj_acc_ink
+            snap.connected -> R.color.yj_ok
+            snap.errorText.isNotBlank() -> R.color.yj_bad
+            else -> R.color.yj_fg3
+        }
+        b.bridgeDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, dotColor))
+        when {
+            !snap.connected -> {
+                b.btnBridgeTalk.text = "Подкл."
+                b.btnBridgeTalk.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_raise2))
+                b.btnBridgeTalk.setTextColor(ContextCompat.getColor(this, R.color.yj_fg))
+                b.btnBridgeTalk.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_fg))
+            }
+            snap.micActive -> {
+                b.btnBridgeTalk.text = "Стоп"
+                b.btnBridgeTalk.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bad))
+                b.btnBridgeTalk.setTextColor(ContextCompat.getColor(this, R.color.yj_bg0))
+                b.btnBridgeTalk.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bg0))
+            }
+            snap.isBusyByOther -> {
+                b.btnBridgeTalk.text = "Занят"
+                b.btnBridgeTalk.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_acc_soft))
+                b.btnBridgeTalk.setTextColor(ContextCompat.getColor(this, R.color.yj_acc_ink))
+                b.btnBridgeTalk.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_acc_ink))
+            }
+            else -> {
+                b.btnBridgeTalk.text = "Джарвис"
+                b.btnBridgeTalk.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_acc))
+                b.btnBridgeTalk.setTextColor(ContextCompat.getColor(this, R.color.yj_bg0))
+                b.btnBridgeTalk.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bg0))
+            }
+        }
+    }
+
+    private fun onBridgeTalkClick() {
+        val snap = AudioBridgeService.state.value
+        if (!snap.connected) {
+            if (store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()) {
+                store.bridgeEnabled = true
+                AudioBridgeService.start(this)
+            } else {
+                showAudioBridgeDialog()
+            }
+            return
+        }
+        if (snap.micActive) {
+            AudioBridgeService.trigger(this)
+            return
+        }
+        if (snap.isBusyByOther) {
+            Toast.makeText(
+                this,
+                "Микрофон сейчас занят: ${snap.busyByName ?: "другое устройство"}",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        AudioBridgeService.trigger(this)
+    }
+
+    private fun showAudioBridgeDialog() {
+        val vb = DialogAudioBridgeBinding.inflate(layoutInflater)
+        val defaultHost = store.bridgeHost.ifBlank {
+            discovery.currentItems().firstOrNull { it.online }?.ip.orEmpty()
+        }
+        vb.etBridgeHost.setText(defaultHost)
+        vb.etBridgePort.setText(store.bridgePort.toString())
+        vb.etBridgeToken.setText(store.bridgeToken)
+        vb.swBridgeSpeaker.isChecked = store.bridgeSpeakerEnabled
+        when (store.bridgeReplyTarget) {
+            "station" -> vb.rbReplyStation.isChecked = true
+            "both" -> vb.rbReplyBoth.isChecked = true
+            "all" -> vb.rbReplyAll.isChecked = true
+            else -> vb.rbReplySelf.isChecked = true
+        }
+        val cur = AudioBridgeService.state.value
+        vb.tvBridgeDiagStatus.text = "Статус: ${cur.statusText}"
+        vb.btnBridgeDisconnect.visibility = if (cur.running || store.bridgeEnabled) View.VISIBLE else View.GONE
+
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Телефон как колонка (AudioBridge)")
+            .setView(vb.root)
+            .setPositiveButton("Сохранить и подключить") { _, _ ->
+                val host = vb.etBridgeHost.text?.toString()?.trim().orEmpty()
+                val port = vb.etBridgePort.text?.toString()?.trim()?.toIntOrNull() ?: 8095
+                val token = vb.etBridgeToken.text?.toString()?.trim().orEmpty()
+                val reply = when (vb.rgBridgeReply.checkedRadioButtonId) {
+                    R.id.rbReplyStation -> "station"
+                    R.id.rbReplyBoth -> "both"
+                    R.id.rbReplyAll -> "all"
+                    else -> "self"
+                }
+                if (host.isBlank() || token.length < 8) {
+                    Toast.makeText(this, "Укажите IP колонки и ключ (от 8 символов)", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val connChanged = host != store.bridgeHost || port != store.bridgePort || token != store.bridgeToken
+                store.bridgeHost = host
+                store.bridgePort = port
+                store.bridgeToken = token
+                store.bridgeReplyTarget = reply
+                store.bridgeSpeakerEnabled = vb.swBridgeSpeaker.isChecked
+                store.bridgeEnabled = true
+                if (connChanged || !AudioBridgeService.state.value.running) {
+                    AudioBridgeService.start(this)
+                } else {
+                    AudioBridgeService.notifyConfigChanged(this)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .create()
+        vb.btnBridgeDisconnect.setOnClickListener {
+            store.bridgeEnabled = false
+            AudioBridgeService.stop(this)
+            dlg.dismiss()
+        }
+        dlg.show()
     }
 
     private fun checkAppUpdate(manual: Boolean) {

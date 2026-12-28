@@ -109,6 +109,17 @@
             android:background="@color/yj_line" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenAudioBridge"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Телефон как колонка (AudioBridge)"
+            android:textAllCaps="false"
+            android:textColor="@color/yj_acc_ink"
+            app:strokeColor="@color/yj_acc" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnCheckAppUpdate"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="match_parent"

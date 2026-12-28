@@ -43,6 +43,34 @@ class SecretStore(context: Context) {
         get() = prefs.getString(KEY_LAST_SHARE_SPEAKER, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_LAST_SHARE_SPEAKER, value.trim()).apply()
 
+    var bridgeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BRIDGE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BRIDGE_ENABLED, value).apply()
+
+    var bridgeHost: String
+        get() = prefs.getString(KEY_BRIDGE_HOST, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BRIDGE_HOST, value.trim()).apply()
+
+    var bridgePort: Int
+        get() = prefs.getInt(KEY_BRIDGE_PORT, 8095).coerceIn(1024, 65535)
+        set(value) = prefs.edit().putInt(KEY_BRIDGE_PORT, value.coerceIn(1024, 65535)).apply()
+
+    var bridgeToken: String
+        get() = prefs.getString(KEY_BRIDGE_TOKEN, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BRIDGE_TOKEN, value.trim()).apply()
+
+    var bridgeReplyTarget: String
+        get() = prefs.getString(KEY_BRIDGE_REPLY_TARGET, "self").orEmpty().ifBlank { "self" }
+        set(value) = prefs.edit().putString(KEY_BRIDGE_REPLY_TARGET, value.trim().ifBlank { "self" }).apply()
+
+    var bridgeSpeakerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BRIDGE_SPEAKER_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_BRIDGE_SPEAKER_ENABLED, value).apply()
+
+    var bridgeNodeName: String
+        get() = prefs.getString(KEY_BRIDGE_NODE_NAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BRIDGE_NODE_NAME, value.trim()).apply()
+
     fun getWidgetSpeakerId(appWidgetId: Int): String =
         prefs.getString("widget_speaker_$appWidgetId", "").orEmpty()
 
@@ -150,6 +178,13 @@ class SecretStore(context: Context) {
         private const val KEY_SYNC_ALL_VOLUME = "sync_all_volume_enabled"
         private const val KEY_HARDWARE_VOLUME = "hardware_volume_enabled"
         private const val KEY_LAST_SHARE_SPEAKER = "last_share_speaker_id"
+        private const val KEY_BRIDGE_ENABLED = "bridge_enabled"
+        private const val KEY_BRIDGE_HOST = "bridge_host"
+        private const val KEY_BRIDGE_PORT = "bridge_port"
+        private const val KEY_BRIDGE_TOKEN = "bridge_token"
+        private const val KEY_BRIDGE_REPLY_TARGET = "bridge_reply_target"
+        private const val KEY_BRIDGE_SPEAKER_ENABLED = "bridge_speaker_enabled"
+        private const val KEY_BRIDGE_NODE_NAME = "bridge_node_name"
         private const val KEY_SAVED_SPEAKERS = "saved_speakers"
     }
 }

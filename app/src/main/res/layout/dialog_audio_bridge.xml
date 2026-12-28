@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Подключает телефон к плагину «Аудиомост» (audio-bridge) как виртуальную колонку и удалённый микрофон Джарвиса."
+            android:textColor="@color/yj_fg2"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="IP колонки"
+            android:textColor="@color/yj_fg2"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/etBridgeHost"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="192.168.1.31"
+            android:inputType="textUri"
+            android:singleLine="true"
+            android:textColor="@color/yj_fg"
+            android:textColorHint="@color/yj_fg3" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Порт аудиомоста"
+            android:textColor="@color/yj_fg2"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/etBridgePort"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="8095"
+            android:inputType="number"
+            android:singleLine="true"
+            android:textColor="@color/yj_fg"
+            android:textColorHint="@color/yj_fg3" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Ключ доступа (из Плагины → Аудиомост)"
+            android:textColor="@color/yj_fg2"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/etBridgeToken"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Вставьте ключ узла"
+            android:inputType="textPassword"
+            android:singleLine="true"
+            android:textColor="@color/yj_fg"
+            android:textColorHint="@color/yj_fg3" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swBridgeSpeaker"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Воспроизводить звук на телефоне"
+            android:textColor="@color/yj_fg"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Ответ Джарвиса (при вызове с телефона)"
+            android:textColor="@color/yj_fg2"
+            android:textSize="12sp" />
+
+        <RadioGroup
+            android:id="@+id/rgBridgeReply"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/rbReplySelf"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Телефон"
+                android:textColor="@color/yj_fg" />
+
+            <RadioButton
+                android:id="@+id/rbReplyStation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Колонка"
+                android:textColor="@color/yj_fg" />
+
+            <RadioButton
+                android:id="@+id/rbReplyBoth"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Обе (телефон и колонка)"
+                android:textColor="@color/yj_fg" />
+
+            <RadioButton
+                android:id="@+id/rbReplyAll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Колонка и виртуальные"
+                android:textColor="@color/yj_fg" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/tvBridgeDiagStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/yj_fg3"
+            android:textSize="12sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBridgeDisconnect"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Отключить телефон"
+            android:textAllCaps="false"
+            android:textColor="@color/yj_bad"
+            android:visibility="gone"
+            app:strokeColor="@color/yj_bad" />
+
+    </LinearLayout>
+</ScrollView>
