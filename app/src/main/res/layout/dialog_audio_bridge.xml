@@ -134,6 +134,17 @@
             android:textSize="12sp" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBridgeProbe"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Проверить плагин на колонке"
+            android:textAllCaps="false"
+            android:textColor="@color/yj_fg"
+            app:strokeColor="@color/yj_line2" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBridgeDisconnect"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="match_parent"

@@ -56,6 +56,9 @@ class MainActivity : AppCompatActivity() {
     private var progressDialog: AlertDialog? = null
     private var lastSyncedMediaKey: String = ""
     private var lastWidgetDigest: String = ""
+    private var detectedBridge: AudioBridgeHealth? = null
+    private var probeJob: Job? = null
+    private var lastProbedKey: String = ""
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -142,6 +145,7 @@ class MainActivity : AppCompatActivity() {
                 if (scanning) startSpin() else b.btnRefresh.clearAnimation()
                 syncMediaService(items)
                 syncWidgetsIfChanged(items)
+                probeBridgesInBackground(items)
             }
         }
 
@@ -303,9 +307,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun probeBridgesInBackground(items: List<SpeakerItem>) {
+        if (AudioBridgeService.state.value.connected) return
+        val onlineIps = items.filter { it.online }.map { it.ip }.distinct()
+        if (onlineIps.isEmpty()) return
+        val port = store.bridgePort
+        val key = "${onlineIps.sorted().joinToString(",")}:$port"
+        if (key == lastProbedKey && detectedBridge != null) return
+        lastProbedKey = key
+        probeJob?.cancel()
+        probeJob = scope.launch(Dispatchers.IO) {
+            var found: AudioBridgeHealth? = null
+            for (ip in onlineIps) {
+                val h = AudioBridgeService.probeHealth(ip, port)
+                if (h != null) {
+                    found = h
+                    break
+                }
+            }
+            withContext(Dispatchers.Main) {
+                detectedBridge = found
+                renderBridgeBar(AudioBridgeService.state.value)
+            }
+        }
+    }
+
     private fun renderBridgeBar(snap: AudioBridgeSnapshot) {
         val title = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон как колонка" }
         b.tvBridgeTitle.text = title
+        val det = detectedBridge
         val sub = when {
             snap.running && snap.connected && snap.isBusyByOther ->
                 "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
@@ -316,7 +346,9 @@ class MainActivity : AppCompatActivity() {
             snap.running -> snap.statusText
             store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank() ->
                 "Отключено · нажмите, чтобы подключить"
-            else -> "Нажмите, чтобы подключить AudioBridge"
+            det != null ->
+                "Найден AudioBridge v${det.version} (${det.host})"
+            else -> "Нажмите, чтобы настроить AudioBridge"
         }
         b.tvBridgeSub.text = sub
         val dotColor = when {
@@ -388,7 +420,7 @@ class MainActivity : AppCompatActivity() {
     private fun showAudioBridgeDialog() {
         val vb = DialogAudioBridgeBinding.inflate(layoutInflater)
         val defaultHost = store.bridgeHost.ifBlank {
-            discovery.currentItems().firstOrNull { it.online }?.ip.orEmpty()
+            detectedBridge?.host ?: discovery.currentItems().firstOrNull { it.online }?.ip.orEmpty()
         }
         vb.etBridgeHost.setText(defaultHost)
         vb.etBridgePort.setText(store.bridgePort.toString())
@@ -436,12 +468,40 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
             .create()
+        vb.btnBridgeProbe.setOnClickListener {
+            val host = vb.etBridgeHost.text?.toString()?.trim().orEmpty()
+            val port = vb.etBridgePort.text?.toString()?.trim()?.toIntOrNull() ?: 8095
+            if (host.isBlank()) {
+                vb.tvBridgeDiagStatus.text = "Сначала укажите IP колонки"
+                return@setOnClickListener
+            }
+            vb.tvBridgeDiagStatus.text = "Проверяю $host:$port/health…"
+            vb.tvBridgeDiagStatus.setTextColor(ContextCompat.getColor(this, R.color.yj_fg2))
+            scope.launch(Dispatchers.IO) {
+                val h = AudioBridgeService.probeHealth(host, port)
+                withContext(Dispatchers.Main) {
+                    if (h != null) {
+                        detectedBridge = h
+                        val coreSt = if (h.bridgeConnected) "ядро ok" else "нет связи с ядром"
+                        vb.tvBridgeDiagStatus.text = "Найден AudioBridge v${h.version} ($coreSt, узлов: ${h.connectedNodes})"
+                        vb.tvBridgeDiagStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.yj_ok))
+                    } else {
+                        vb.tvBridgeDiagStatus.text = "Плагин AudioBridge не найден на $host:$port"
+                        vb.tvBridgeDiagStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.yj_bad))
+                    }
+                    renderBridgeBar(AudioBridgeService.state.value)
+                }
+            }
+        }
         vb.btnBridgeDisconnect.setOnClickListener {
             store.bridgeEnabled = false
             AudioBridgeService.stop(this)
             dlg.dismiss()
         }
         dlg.show()
+        if (defaultHost.isNotBlank() && !cur.connected) {
+            vb.btnBridgeProbe.performClick()
+        }
     }
 
     private fun checkAppUpdate(manual: Boolean) {

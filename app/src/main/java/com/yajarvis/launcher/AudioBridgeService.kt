@@ -41,6 +41,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+data class AudioBridgeHealth(
+    val host: String,
+    val port: Int,
+    val version: String,
+    val bridgeConnected: Boolean,
+    val connectedNodes: Int,
+)
+
 data class AudioBridgeSnapshot(
     val running: Boolean = false,
     val connected: Boolean = false,
@@ -730,6 +738,36 @@ class AudioBridgeService : Service() {
             if (!_state.value.running) return
             val intent = Intent(context, AudioBridgeService::class.java).setAction(ACTION_CONFIG_CHANGED)
             context.startService(intent)
+        }
+
+        fun probeHealth(host: String, port: Int = 8095): AudioBridgeHealth? {
+            val cleanHost = host.trim()
+            if (cleanHost.isEmpty()) return null
+            val probeClient = OkHttpClient.Builder()
+                .connectTimeout(1500, TimeUnit.MILLISECONDS)
+                .readTimeout(1500, TimeUnit.MILLISECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("http://$cleanHost:$port/health")
+                .get()
+                .build()
+            return runCatching {
+                probeClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    val j = JSONObject(body)
+                    if (!j.optBoolean("ok", false) || j.optString("plugin") != "audio-bridge") {
+                        return@use null
+                    }
+                    AudioBridgeHealth(
+                        host = cleanHost,
+                        port = j.optInt("port", port),
+                        version = j.optString("version", ""),
+                        bridgeConnected = j.optBoolean("bridge_connected", false),
+                        connectedNodes = j.optInt("connected_nodes", 0),
+                    )
+                }
+            }.getOrNull()
         }
     }
 }
