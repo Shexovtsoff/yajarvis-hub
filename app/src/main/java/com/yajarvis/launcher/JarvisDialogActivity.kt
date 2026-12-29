@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Компактное всплывающее окно для вызова Джарвиса с виджета рабочего стола.
@@ -28,6 +29,7 @@ class JarvisDialogActivity : AppCompatActivity() {
     private lateinit var store: SecretStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var autoTriggerPending = false
+    private var bridgeAvailable = false
 
     private val micPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -75,23 +77,66 @@ class JarvisDialogActivity : AppCompatActivity() {
         val configured = store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()
         if (!configured) {
             autoTriggerPending = false
+            bridgeAvailable = false
             b.tvDlgStatus.text = "Сначала настройте AudioBridge в приложении"
             b.btnDlgOpenApp.visibility = View.VISIBLE
             b.btnDlgTalk.isEnabled = false
-        } else {
-            if (!AudioBridgeService.state.value.running) {
-                store.bridgeEnabled = true
-                AudioBridgeService.start(this)
-            }
+            b.btnDlgTalk.alpha = 0.5f
+            JarvisVoiceWidgetProvider.refreshAll(this, false)
+        } else if (AudioBridgeService.state.value.connected) {
+            bridgeAvailable = true
+            JarvisVoiceWidgetProvider.refreshAll(this, true)
             if (autoTriggerPending && !hasMicPermission()) {
                 micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        } else {
+            bridgeAvailable = false
+            b.tvDlgStatus.text = "Проверяю AudioBridge..."
+            b.btnDlgTalk.isEnabled = false
+            b.btnDlgTalk.alpha = 0.5f
+            val host = store.bridgeHost
+            val port = store.bridgePort
+            scope.launch(Dispatchers.IO) {
+                val h = AudioBridgeService.probeHealth(host, port)
+                val ok = h != null && h.bridgeConnected
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) return@withContext
+                    bridgeAvailable = ok
+                    JarvisVoiceWidgetProvider.refreshAll(this@JarvisDialogActivity, ok)
+                    if (!ok) {
+                        autoTriggerPending = false
+                        b.tvDlgStatus.text = "Плагин AudioBridge не найден на $host"
+                        b.btnDlgOpenApp.visibility = View.VISIBLE
+                        b.btnDlgTalk.isEnabled = false
+                        b.btnDlgTalk.alpha = 0.5f
+                    } else {
+                        b.btnDlgOpenApp.visibility = View.GONE
+                        b.btnDlgTalk.isEnabled = true
+                        b.btnDlgTalk.alpha = 1f
+                        if (!AudioBridgeService.state.value.running) {
+                            store.bridgeEnabled = true
+                            AudioBridgeService.start(this@JarvisDialogActivity)
+                        }
+                        if (autoTriggerPending && !hasMicPermission()) {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                        render(AudioBridgeService.state.value, true)
+                    }
+                }
             }
         }
 
         scope.launch {
             AudioBridgeService.state.collect { snap ->
+                if (snap.connected && configured && !bridgeAvailable) {
+                    bridgeAvailable = true
+                    b.btnDlgOpenApp.visibility = View.GONE
+                    b.btnDlgTalk.isEnabled = true
+                    b.btnDlgTalk.alpha = 1f
+                    JarvisVoiceWidgetProvider.refreshAll(this@JarvisDialogActivity, true)
+                }
                 render(snap, configured)
-                if (autoTriggerPending && configured && snap.connected && !snap.micActive) {
+                if (autoTriggerPending && configured && bridgeAvailable && snap.connected && !snap.micActive) {
                     if (snap.isBusyByOther) {
                         autoTriggerPending = false
                     } else if (hasMicPermission()) {
@@ -116,7 +161,7 @@ class JarvisDialogActivity : AppCompatActivity() {
     private fun onTalkClick() {
         val snap = AudioBridgeService.state.value
         if (!snap.connected) {
-            if (store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()) {
+            if (bridgeAvailable && store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()) {
                 autoTriggerPending = true
                 store.bridgeEnabled = true
                 AudioBridgeService.start(this)
@@ -172,7 +217,7 @@ class JarvisDialogActivity : AppCompatActivity() {
 
     private fun render(snap: AudioBridgeSnapshot, configured: Boolean) {
         b.tvDlgTitle.text = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Джарвис" }
-        if (!configured) return
+        if (!configured || !bridgeAvailable) return
         b.tvDlgStatus.text = when {
             snap.isBusyByOther -> "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
             snap.connected && snap.micActive ->

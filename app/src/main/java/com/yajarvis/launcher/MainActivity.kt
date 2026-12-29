@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var probeJob: Job? = null
     private var lastProbedKey: String = ""
     private var lastProbeAtMs: Long = 0L
+    private var lastBridgeAvailable: Boolean? = null
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -354,6 +355,10 @@ class MainActivity : AppCompatActivity() {
         val vis = if (available) View.VISIBLE else View.GONE
         b.bridgeDivider.visibility = vis
         b.bridgeBar.visibility = vis
+        if (lastBridgeAvailable != available) {
+            lastBridgeAvailable = available
+            JarvisVoiceWidgetProvider.refreshAll(this, available)
+        }
         if (!available) return
         val title = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон как колонка" }
         b.tvBridgeTitle.text = title
