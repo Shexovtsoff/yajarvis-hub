@@ -45,6 +45,8 @@ data class SpeakerQuickStatus(
 data class LampState(
     val available: Boolean = false,
     val activeLamp: String? = null,
+    val lamps: List<String> = emptyList(),
+    val supportsNight: Boolean = available,
 )
 
 data class MusicSnapshot(
@@ -350,9 +352,26 @@ object SpeakerApi {
     internal fun parseLampStateJson(raw: String): LampState? = runCatching {
         val obj = JSONObject(raw)
         val lampRaw = if (obj.isNull("lamp")) null else obj.optString("lamp", "").trim().takeIf { it.isNotEmpty() }
+        val available = obj.optBoolean("available", false)
+        val hasLamps = obj.has("lamps") && !obj.isNull("lamps")
+        val lamps = if (hasLamps) {
+            val arr = obj.optJSONArray("lamps")
+            buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i, "").trim()
+                        if (id.isNotEmpty()) add(id)
+                    }
+                }
+            }
+        } else {
+            emptyList()
+        }
         LampState(
-            available = obj.optBoolean("available", false),
+            available = available,
             activeLamp = lampRaw,
+            lamps = lamps,
+            supportsNight = if (hasLamps) available && lamps.contains("night") else available,
         )
     }.getOrNull()
 

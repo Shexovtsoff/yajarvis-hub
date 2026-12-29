@@ -202,12 +202,25 @@ class UpdateDetectionTest {
 
         val lampOn = SpeakerApi.parseLampStateJson("""{"available": true, "lamp": "night"}""")!!
         assertTrue(lampOn.available)
+        assertTrue(lampOn.supportsNight)
         assertEquals("night", lampOn.activeLamp)
         val lampOff = SpeakerApi.parseLampStateJson("""{"available": true, "lamp": null}""")!!
         assertTrue(lampOff.available)
+        assertTrue(lampOff.supportsNight)
         assertNull(lampOff.activeLamp)
         val lampNone = SpeakerApi.parseLampStateJson("""{"available": false, "lamp": null}""")!!
         assertFalse(lampNone.available)
+        assertFalse(lampNone.supportsNight)
+        val lampMidi = SpeakerApi.parseLampStateJson("""{"available": true, "lamps": ["night", "lava", "candle"], "lamp": null}""")!!
+        assertTrue(lampMidi.available)
+        assertTrue(lampMidi.supportsNight)
+        assertEquals(listOf("night", "lava", "candle"), lampMidi.lamps)
+        val lampLite = SpeakerApi.parseLampStateJson("""{"available": true, "lamps": ["lava"], "lamp": null}""")!!
+        assertTrue(lampLite.available)
+        assertFalse(lampLite.supportsNight)
+        assertEquals(listOf("lava"), lampLite.lamps)
+        val lampEmpty = SpeakerApi.parseLampStateJson("""{"available": true, "lamps": [], "lamp": null}""")!!
+        assertFalse(lampEmpty.supportsNight)
 
         val snapLower = SpeakerApi.parseMusicSnapshotJson(
             """{"playing":true,"paused":false,"pos":42.5,"dur":180,"source":"radio","track":{"title":"Jazz","author":"FM","art":"/api/cover.jpg"}}""",
