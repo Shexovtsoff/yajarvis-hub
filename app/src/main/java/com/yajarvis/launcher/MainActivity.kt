@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var detectedBridge: AudioBridgeHealth? = null
     private var probeJob: Job? = null
     private var lastProbedKey: String = ""
+    private var lastProbeAtMs: Long = 0L
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -227,6 +228,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDiscovery() {
         store.hasScannedOnce = true
+        lastProbedKey = ""
         refreshSubnets()
         discovery.start(selectedSubnet, store.subnetScanEnabled)
     }
@@ -311,16 +313,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun probeBridgesInBackground(items: List<SpeakerItem>) {
         if (AudioBridgeService.state.value.connected) return
-        val onlineIps = items.filter { it.online }.map { it.ip }.distinct()
-        if (onlineIps.isEmpty()) return
+        val candidates = buildList {
+            items.filter { it.online }.forEach { add(it.ip) }
+            val cfgHost = store.bridgeHost.trim()
+            if (cfgHost.isNotEmpty()) add(cfgHost)
+        }.distinct()
+        if (candidates.isEmpty()) {
+            detectedBridge = null
+            lastProbedKey = ""
+            lastProbeAtMs = 0L
+            renderBridgeBar(AudioBridgeService.state.value)
+            return
+        }
         val port = store.bridgePort
-        val key = "${onlineIps.sorted().joinToString(",")}:$port"
-        if (key == lastProbedKey && detectedBridge != null) return
+        val key = "${candidates.sorted().joinToString(",")}:$port"
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (key == lastProbedKey && lastProbeAtMs > 0L && now - lastProbeAtMs < 15_000L) return
         lastProbedKey = key
+        lastProbeAtMs = now
         probeJob?.cancel()
         probeJob = scope.launch(Dispatchers.IO) {
             var found: AudioBridgeHealth? = null
-            for (ip in onlineIps) {
+            for (ip in candidates) {
                 val h = AudioBridgeService.probeHealth(ip, port)
                 if (h != null && h.bridgeConnected) {
                     found = h
@@ -336,8 +350,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderBridgeBar(snap: AudioBridgeSnapshot) {
         val det = detectedBridge
-        val configured = store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()
-        val available = snap.running || configured || (det != null && det.bridgeConnected)
+        val available = snap.connected || (det != null && det.bridgeConnected)
         val vis = if (available) View.VISIBLE else View.GONE
         b.bridgeDivider.visibility = vis
         b.bridgeBar.visibility = vis
