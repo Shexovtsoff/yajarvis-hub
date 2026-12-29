@@ -179,9 +179,11 @@
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <View
+        android:id="@+id/bridgeDivider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/yj_line" />
+        android:background="@color/yj_line"
+        android:visibility="gone" />
 
     <!-- Compact AudioBridge bar: turns the phone into a virtual speaker + Jarvis mic -->
     <LinearLayout
@@ -191,7 +193,8 @@
         android:background="@color/yj_bg0"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="14dp"
+        android:visibility="gone">
 
         <View
             android:id="@+id/bridgeDot"

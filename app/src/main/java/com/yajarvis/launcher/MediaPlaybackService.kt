@@ -112,6 +112,10 @@ class MediaPlaybackService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                val pinnedHost = bridgePriorityHost(this)
+                if (pinnedHost.isNotBlank() && !matchesHost(nextUrl, pinnedHost)) {
+                    return START_NOT_STICKY
+                }
                 val speakerChanged = nextId != speakerId || nextUrl != baseUrl
                 speakerId = nextId
                 baseUrl = nextUrl

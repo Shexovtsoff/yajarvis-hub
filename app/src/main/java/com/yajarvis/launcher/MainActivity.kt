@@ -322,7 +322,7 @@ class MainActivity : AppCompatActivity() {
             var found: AudioBridgeHealth? = null
             for (ip in onlineIps) {
                 val h = AudioBridgeService.probeHealth(ip, port)
-                if (h != null) {
+                if (h != null && h.bridgeConnected) {
                     found = h
                     break
                 }
@@ -335,9 +335,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderBridgeBar(snap: AudioBridgeSnapshot) {
+        val det = detectedBridge
+        val configured = store.bridgeHost.isNotBlank() && store.bridgeToken.isNotBlank()
+        val available = snap.running || configured || (det != null && det.bridgeConnected)
+        val vis = if (available) View.VISIBLE else View.GONE
+        b.bridgeDivider.visibility = vis
+        b.bridgeBar.visibility = vis
+        if (!available) return
         val title = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон как колонка" }
         b.tvBridgeTitle.text = title
-        val det = detectedBridge
         val sub = when {
             snap.running && snap.connected && snap.isBusyByOther ->
                 "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
