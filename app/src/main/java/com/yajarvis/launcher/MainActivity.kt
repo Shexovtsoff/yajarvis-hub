@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -76,6 +77,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val projectionPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val data = res.data
+        if (res.resultCode == RESULT_OK && data != null) {
+            AudioBridgeService.startMediaStream(this, res.resultCode, data)
+        } else {
+            Toast.makeText(this, "Захват звука телефона отменён", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val installPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -131,6 +143,7 @@ class MainActivity : AppCompatActivity() {
         b.btnSettings.setOnClickListener { showSettingsDialog() }
         b.btnNetwork.setOnClickListener { showNetworkPicker() }
         b.bridgeInfo.setOnClickListener { showAudioBridgeDialog() }
+        b.btnBridgeStream.setOnClickListener { onBridgeStreamClick() }
         b.btnBridgeTalk.setOnClickListener { onBridgeTalkClick() }
         observeAudioBridge()
         if (store.bridgeEnabled && !AudioBridgeService.state.value.running &&
@@ -363,6 +376,10 @@ class MainActivity : AppCompatActivity() {
         val title = snap.nodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон как колонка" }
         b.tvBridgeTitle.text = title
         val sub = when {
+            snap.running && snap.connected && snap.mediaStreamActive -> {
+                val route = AudioBridgeProtocol.replyTargetLabel(snap.replyTarget)
+                "Трансляция на колонку · ответ: $route"
+            }
             snap.running && snap.connected && snap.isBusyByOther ->
                 "Микрофон занят: ${snap.busyByName ?: "другое устройство"}"
             snap.running && snap.connected -> {
@@ -379,6 +396,7 @@ class MainActivity : AppCompatActivity() {
         }
         b.tvBridgeSub.text = sub
         val dotColor = when {
+            snap.connected && snap.mediaStreamActive -> R.color.yj_acc
             snap.connected && snap.micActive -> R.color.yj_acc
             snap.connected && snap.isBusyByOther -> R.color.yj_acc_ink
             snap.connected -> R.color.yj_ok
@@ -386,6 +404,22 @@ class MainActivity : AppCompatActivity() {
             else -> R.color.yj_fg3
         }
         b.bridgeDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, dotColor))
+        val showStreamBtn = snap.connected && (snap.allowMediaIn || snap.mediaStreamActive) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        b.btnBridgeStream.visibility = if (showStreamBtn) View.VISIBLE else View.GONE
+        if (showStreamBtn) {
+            if (snap.mediaStreamActive) {
+                b.btnBridgeStream.setIconResource(R.drawable.ic_stop)
+                b.btnBridgeStream.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bad))
+                b.btnBridgeStream.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bg0))
+                b.btnBridgeStream.contentDescription = "Остановить трансляцию звука"
+            } else {
+                b.btnBridgeStream.setIconResource(R.drawable.ic_output_cast)
+                b.btnBridgeStream.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_raise2))
+                b.btnBridgeStream.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_fg))
+                b.btnBridgeStream.contentDescription = "Транслировать звук телефона на колонку"
+            }
+        }
         when {
             !snap.connected -> {
                 b.btnBridgeTalk.text = "Подкл."
@@ -412,6 +446,36 @@ class MainActivity : AppCompatActivity() {
                 b.btnBridgeTalk.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bg0))
             }
         }
+    }
+
+    private fun onBridgeStreamClick() {
+        val snap = AudioBridgeService.state.value
+        if (snap.mediaStreamActive) {
+            AudioBridgeService.stopMediaStream(this)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Toast.makeText(this, "Трансляция звука телефона требует Android 10 и выше", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!snap.connected) {
+            Toast.makeText(this, "Сначала подключитесь к колонке", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!snap.allowMediaIn) {
+            Toast.makeText(
+                this,
+                "Включите «Приём звука с клиентов» в настройках плагина «Аудиомост» на колонке",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val mgr = getSystemService(MediaProjectionManager::class.java)
+        if (mgr == null) {
+            Toast.makeText(this, "MediaProjection недоступен на этом устройстве", Toast.LENGTH_LONG).show()
+            return
+        }
+        projectionPermLauncher.launch(mgr.createScreenCaptureIntent())
     }
 
     private fun onBridgeTalkClick() {
@@ -453,6 +517,7 @@ class MainActivity : AppCompatActivity() {
         vb.etBridgePort.setText(store.bridgePort.toString())
         vb.etBridgeToken.setText(store.bridgeToken)
         vb.swBridgeSpeaker.isChecked = store.bridgeSpeakerEnabled
+        vb.swBridgeMutePhone.isChecked = store.bridgeMutePhoneOnStream
         vb.swBridgeAec.isChecked = store.bridgeAecEnabled
         vb.swBridgeMediaCard.isChecked = store.bridgeMediaControlsEnabled
         when (store.bridgeReplyTarget) {
@@ -469,6 +534,23 @@ class MainActivity : AppCompatActivity() {
         }
         vb.tvBridgeDiagStatus.text = "Статус: ${cur.statusText}$aecNote"
         vb.btnBridgeDisconnect.visibility = if (cur.running || store.bridgeEnabled) View.VISIBLE else View.GONE
+        val canStream = cur.connected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        vb.btnBridgeStreamToggle.visibility = if (canStream) View.VISIBLE else View.GONE
+        if (cur.mediaStreamActive) {
+            vb.btnBridgeStreamToggle.text = "Остановить трансляцию звука"
+            vb.btnBridgeStreamToggle.setIconResource(R.drawable.ic_stop)
+            vb.btnBridgeStreamToggle.setTextColor(ContextCompat.getColor(this, R.color.yj_bad))
+            vb.btnBridgeStreamToggle.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bad))
+            vb.btnBridgeStreamToggle.strokeColor = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.yj_bad))
+        } else {
+            vb.btnBridgeStreamToggle.text = if (cur.allowMediaIn) {
+                "Транслировать звук телефона на колонку"
+            } else {
+                "Приём звука выключен на колонке"
+            }
+            vb.btnBridgeStreamToggle.setIconResource(R.drawable.ic_output_cast)
+            vb.btnBridgeStreamToggle.isEnabled = cur.allowMediaIn
+        }
 
         val dlg = MaterialAlertDialogBuilder(this)
             .setTitle("Телефон как колонка (AudioBridge)")
@@ -493,6 +575,7 @@ class MainActivity : AppCompatActivity() {
                 store.bridgeToken = token
                 store.bridgeReplyTarget = reply
                 store.bridgeSpeakerEnabled = vb.swBridgeSpeaker.isChecked
+                store.bridgeMutePhoneOnStream = vb.swBridgeMutePhone.isChecked
                 store.bridgeAecEnabled = vb.swBridgeAec.isChecked
                 store.bridgeMediaControlsEnabled = vb.swBridgeMediaCard.isChecked
                 store.bridgeEnabled = true
@@ -504,6 +587,10 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
             .create()
+        vb.btnBridgeStreamToggle.setOnClickListener {
+            dlg.dismiss()
+            onBridgeStreamClick()
+        }
         vb.btnBridgeProbe.setOnClickListener {
             val host = vb.etBridgeHost.text?.toString()?.trim().orEmpty()
             val port = vb.etBridgePort.text?.toString()?.trim()?.toIntOrNull() ?: 8095
@@ -519,7 +606,8 @@ class MainActivity : AppCompatActivity() {
                     if (h != null) {
                         detectedBridge = h
                         val coreSt = if (h.bridgeConnected) "ядро ok" else "нет связи с ядром"
-                        vb.tvBridgeDiagStatus.text = "Найден AudioBridge v${h.version} ($coreSt, узлов: ${h.connectedNodes})"
+                        val miSt = if (h.allowMediaIn) "приём звука: вкл" else "приём звука: выкл"
+                        vb.tvBridgeDiagStatus.text = "Найден AudioBridge v${h.version} ($coreSt, узлов: ${h.connectedNodes}, $miSt)"
                         vb.tvBridgeDiagStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.yj_ok))
                     } else {
                         vb.tvBridgeDiagStatus.text = "Плагин AudioBridge не найден на $host:$port"

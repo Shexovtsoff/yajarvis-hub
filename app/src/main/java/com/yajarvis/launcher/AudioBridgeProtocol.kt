@@ -15,6 +15,7 @@ object AudioBridgeProtocol {
     const val KIND_MUSIC = 0x02
     const val KIND_CUE = 0x03
     const val KIND_MIC = 0x10
+    const val KIND_MEDIA_IN = 0x11
 
     const val FLAG_STREAM_START = 0x01
     const val FLAG_TIMESTAMPED = 0x02
@@ -101,7 +102,7 @@ object AudioBridgeProtocol {
         val seq = buf.short.toInt() and 0xFFFF
         if (channels != 1 && channels != 2) return null
         if (rate !in VALID_RATES) return null
-        val hasTs = kind != KIND_MIC && (flags and FLAG_TIMESTAMPED) != 0
+        val hasTs = kind != KIND_MIC && kind != KIND_MEDIA_IN && (flags and FLAG_TIMESTAMPED) != 0
         val hlen = if (hasTs) TS_HEADER_LEN else HEADER_LEN
         if (raw.size <= hlen) return null
         val atUs = if (hasTs) buf.long else 0L

@@ -49,6 +49,8 @@ data class AudioBridgeHealth(
     val version: String,
     val bridgeConnected: Boolean,
     val connectedNodes: Int,
+    val allowMediaIn: Boolean = false,
+    val mediaInActive: Boolean = false,
 )
 
 data class AudioBridgeSnapshot(
@@ -70,11 +72,19 @@ data class AudioBridgeSnapshot(
     val aecActive: Boolean = false,
     val nsActive: Boolean = false,
     val musicPlaying: Boolean = false,
+    val allowMediaIn: Boolean = false,
+    val mediaInActive: Boolean = false,
+    val mediaInById: String? = null,
+    val mediaInByName: String? = null,
+    val mediaStreamActive: Boolean = false,
     val statusText: String = "Отключено",
     val errorText: String = "",
 ) {
     val isBusyByOther: Boolean
         get() = busy && !busyById.isNullOrBlank() && busyById != nodeId
+
+    val isMediaInByOther: Boolean
+        get() = mediaInActive && !mediaInById.isNullOrBlank() && mediaInById != nodeId
 }
 
 /**
@@ -101,6 +111,8 @@ class AudioBridgeService : Service() {
     private var prevAudioMode: Int = AudioManager.MODE_NORMAL
     private var prevSpeakerphoneOn: Boolean = false
     private var commDeviceChanged = false
+    private val muteLock = Any()
+    private var savedPhoneMusicVolume: Int? = null
     private val musicPlayer = AudioBridgePlayer(
         AudioAttributes.USAGE_MEDIA,
         AudioAttributes.CONTENT_TYPE_MUSIC,
@@ -112,6 +124,11 @@ class AudioBridgeService : Service() {
     private val mic = AudioBridgeMic(
         onChunk = { seq, pcm -> sendMicFrame(seq, pcm) },
         onError = { msg -> emitToast(msg) },
+    )
+    private val mediaStream = AudioBridgeMediaStream(
+        onChunk = { seq, pcm -> sendMediaFrame(seq, pcm) },
+        onError = { msg -> emitToast(msg) },
+        onStoppedBySystem = { scope.launch { stopMediaStreamInternal(sendWs = true, reason = "Остановлено системой") } },
     )
 
     private val running = AtomicBoolean(false)
@@ -160,6 +177,23 @@ class AudioBridgeService : Service() {
                 cancelDialog()
                 return START_STICKY
             }
+            ACTION_START_MEDIA_STREAM -> {
+                val resultCode = intent.getIntExtra(EXTRA_PROJECTION_CODE, Int.MIN_VALUE)
+                val projData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+                }
+                if (resultCode != Int.MIN_VALUE && projData != null) {
+                    startMediaStreamInternal(resultCode, projData)
+                }
+                return START_STICKY
+            }
+            ACTION_STOP_MEDIA_STREAM -> {
+                stopMediaStreamInternal(sendWs = true)
+                return START_STICKY
+            }
             ACTION_CONFIG_CHANGED -> {
                 val aec = store.bridgeAecEnabled
                 voicePlayer.setUsage(voiceUsageFor(aec))
@@ -178,6 +212,14 @@ class AudioBridgeService : Service() {
                     musicPlayer.clear()
                     voicePlayer.clear()
                     cuePlayer.clear()
+                }
+                if (mediaStream.isActive()) {
+                    if (store.bridgeMutePhoneOnStream) {
+                        mutePhoneForStream()
+                    } else {
+                        restorePhoneMusicVolume()
+                    }
+                    MediaPlaybackService.onBridgeStreamStateChanged()
                 }
                 if (store.bridgeMediaControlsEnabled && _state.value.connected && _state.value.musicPlaying) {
                     syncBridgeMediaIfEnabled()
@@ -262,6 +304,9 @@ class AudioBridgeService : Service() {
         clockJob?.cancel()
         clockJob = null
         mic.stop()
+        mediaStream.stop()
+        restorePhoneMusicVolume()
+        MediaPlaybackService.onBridgeStreamStateChanged()
         exitCommMode()
         voicePlayer.stop()
         musicPlayer.stop()
@@ -335,7 +380,12 @@ class AudioBridgeService : Service() {
                     when (frame.kind) {
                         AudioBridgeProtocol.KIND_VOICE -> voicePlayer.write(frame.rate, frame.channels, frame.pcm)
                         AudioBridgeProtocol.KIND_CUE -> cuePlayer.write(frame.rate, frame.channels, frame.pcm)
-                        AudioBridgeProtocol.KIND_MUSIC -> musicPlayer.write(frame.rate, frame.channels, frame.pcm)
+                        AudioBridgeProtocol.KIND_MUSIC -> {
+                            // Защита от эхо-петли на стороне клиента, если телефон сам стримит музыку.
+                            if (!mediaStream.isActive()) {
+                                musicPlayer.write(frame.rate, frame.channels, frame.pcm)
+                            }
+                        }
                     }
                 }
 
@@ -346,6 +396,7 @@ class AudioBridgeService : Service() {
                     if (activeWs === webSocket) activeWs = null
                     clockJob?.cancel()
                     stopMicInternal()
+                    stopMediaStreamInternal(sendWs = false)
                     inOwnDialog = false
                     pendingTrigger = false
                     val msg = if (response?.code == 401) {
@@ -358,6 +409,11 @@ class AudioBridgeService : Service() {
                             connected = false,
                             connecting = wantConnected.get() && !rejected401.get(),
                             micActive = false,
+                            mediaStreamActive = false,
+                            allowMediaIn = false,
+                            mediaInActive = false,
+                            mediaInById = null,
+                            mediaInByName = null,
                             dialogState = "",
                             statusText = msg,
                             errorText = msg,
@@ -372,6 +428,7 @@ class AudioBridgeService : Service() {
                     if (activeWs === webSocket) activeWs = null
                     clockJob?.cancel()
                     stopMicInternal()
+                    stopMediaStreamInternal(sendWs = false)
                     inOwnDialog = false
                     pendingTrigger = false
                     updateSnapshot {
@@ -379,6 +436,11 @@ class AudioBridgeService : Service() {
                             connected = false,
                             connecting = wantConnected.get(),
                             micActive = false,
+                            mediaStreamActive = false,
+                            allowMediaIn = false,
+                            mediaInActive = false,
+                            mediaInById = null,
+                            mediaInByName = null,
                             dialogState = "",
                             statusText = if (wantConnected.get()) "Переподключение…" else "Отключено",
                         )
@@ -430,6 +492,11 @@ class AudioBridgeService : Service() {
                 val busy = evt.optBoolean("busy", evt.optBoolean("in_dialog", false))
                 val activeId = evt.optString("active_dialog_node", "").ifBlank { null }
                 val playing = evt.optBoolean("music_playing", false)
+                val allowMediaIn = evt.optBoolean("allow_media_in", false)
+                val mediaObj = evt.optJSONObject("media_in")
+                val miActive = mediaObj?.optBoolean("active", false) ?: false
+                val miNodeId = mediaObj?.optString("node_id", "")?.ifBlank { null }
+                val miByName = mediaObj?.optString("by_name", "")?.ifBlank { null }
                 updateSnapshot {
                     it.copy(
                         nodeId = myNodeId,
@@ -437,6 +504,10 @@ class AudioBridgeService : Service() {
                         busy = busy,
                         busyById = activeId,
                         musicPlaying = playing,
+                        allowMediaIn = allowMediaIn,
+                        mediaInActive = miActive,
+                        mediaInById = miNodeId,
+                        mediaInByName = miByName,
                     )
                 }
                 refreshNotification()
@@ -542,6 +613,29 @@ class AudioBridgeService : Service() {
                     MediaPlaybackService.requestImmediateRefresh()
                 }
             }
+            "media_in" -> {
+                val allowed = evt.optBoolean("allowed", false)
+                val active = evt.optBoolean("active", false)
+                val byId = evt.optString("node_id", "").ifBlank { null }
+                val byName = evt.optString("by_name", "").ifBlank { null }
+                updateSnapshot {
+                    it.copy(
+                        allowMediaIn = allowed,
+                        mediaInActive = active,
+                        mediaInById = byId,
+                        mediaInByName = byName,
+                    )
+                }
+                if (!allowed && mediaStream.isActive()) {
+                    stopMediaStreamInternal(sendWs = false, reason = "Приём звука выключен на колонке")
+                }
+            }
+            "media_in_control" -> {
+                val action = evt.optString("action", "")
+                if ((action == "stop" || action == "pause") && mediaStream.isActive()) {
+                    stopMediaStreamInternal(sendWs = false, reason = "Трансляция остановлена с колонки")
+                }
+            }
             "stream_start" -> {
                 when (evt.optString("stream")) {
                     "voice" -> musicPlayer.setGain(0.22f)
@@ -618,7 +712,7 @@ class AudioBridgeService : Service() {
         val ws = activeWs ?: return
         val aec = store.bridgeAecEnabled
         voicePlayer.setUsage(voiceUsageFor(aec))
-        startFg(withMic = true)
+        startFg(withMic = true, withProjection = mediaStream.isActive())
         if (aec) enterCommMode()
         val started = mic.start(aecEnabled = aec) { fxAec, fxNs ->
             updateSnapshot { it.copy(aecActive = fxAec, nsActive = fxNs) }
@@ -691,12 +785,134 @@ class AudioBridgeService : Service() {
         ws.send(frame.toByteString())
     }
 
+    private fun sendMediaFrame(seq: Int, pcm: ByteArray) {
+        val ws = activeWs ?: return
+        if (!mediaStream.isActive()) return
+        // Не копим очередь WebSocket при просадке Wi-Fi: лучше уронить кадр, чем копить задержку.
+        if (ws.queueSize() > 128 * 1024L) return
+        val frame = AudioBridgeProtocol.packFrame(
+            kind = AudioBridgeProtocol.KIND_MEDIA_IN,
+            flags = 0,
+            channels = AudioBridgeMediaStream.STREAM_CHANNELS,
+            rate = AudioBridgeMediaStream.STREAM_RATE,
+            seq = seq,
+            pcm = pcm,
+        )
+        ws.send(frame.toByteString())
+    }
+
+    private fun startMediaStreamInternal(resultCode: Int, projData: Intent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            emitToast("Трансляция звука требует Android 10 и выше")
+            return
+        }
+        val ws = activeWs
+        if (ws == null) {
+            emitToast("Сначала подключитесь к колонке")
+            return
+        }
+        if (!_state.value.allowMediaIn) {
+            emitToast("Включите «Приём звука с клиентов» в настройках плагина «Аудиомост» на колонке")
+            return
+        }
+        if (!running.get()) {
+            running.set(true)
+        }
+        // На Android 14+ тип FOREGROUND_SERVICE_MEDIA_PROJECTION нужно выставить до getMediaProjection().
+        startFg(withMic = mic.isRecording(), withProjection = true)
+        musicPlayer.clear()
+        val ok = mediaStream.start(this, resultCode, projData)
+        if (!ok) {
+            startFg(withMic = mic.isRecording(), withProjection = false)
+            return
+        }
+        if (store.bridgeMutePhoneOnStream) {
+            mutePhoneForStream()
+        }
+        val label = myNodeName.ifBlank { store.bridgeNodeName }.ifBlank { "Телефон" }
+        sendJson(
+            ws,
+            JSONObject()
+                .put("type", "media_in_start")
+                .put("title", "Звук с «$label»")
+                .put("artist", "Звук телефона"),
+        )
+        updateSnapshot {
+            it.copy(
+                mediaStreamActive = true,
+                mediaInActive = true,
+                mediaInById = myNodeId.ifBlank { it.mediaInById },
+                mediaInByName = label,
+                statusText = "Трансляция на колонку",
+                errorText = "",
+            )
+        }
+        syncBridgeMediaIfEnabled()
+        MediaPlaybackService.onBridgeStreamStateChanged()
+        refreshNotification()
+        emitToast("Трансляция звука телефона запущена")
+    }
+
+    private fun stopMediaStreamInternal(sendWs: Boolean, reason: String? = null) {
+        val wasRunning = mediaStream.isActive()
+        mediaStream.stop()
+        restorePhoneMusicVolume()
+        if (sendWs && wasRunning) {
+            activeWs?.let { sendJson(it, JSONObject().put("type", "media_in_stop")) }
+        }
+        updateSnapshot {
+            it.copy(
+                mediaStreamActive = false,
+                statusText = when {
+                    !it.connected -> it.statusText
+                    it.micActive -> it.statusText
+                    else -> "Подключено"
+                },
+            )
+        }
+        MediaPlaybackService.onBridgeStreamStateChanged()
+        if (running.get()) {
+            startFg(withMic = mic.isRecording(), withProjection = false)
+            refreshNotification()
+        }
+        if (wasRunning && !reason.isNullOrBlank()) {
+            emitToast(reason)
+        }
+    }
+
+    private fun mutePhoneForStream() {
+        synchronized(muteLock) {
+            val am = audioManager ?: return
+            runCatching {
+                val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                if (savedPhoneMusicVolume == null && cur > 0) {
+                    savedPhoneMusicVolume = cur
+                }
+                if (cur > 0) {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                }
+            }
+        }
+    }
+
+    private fun restorePhoneMusicVolume() {
+        synchronized(muteLock) {
+            val saved = savedPhoneMusicVolume ?: return
+            savedPhoneMusicVolume = null
+            val am = audioManager ?: return
+            runCatching {
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, saved.coerceIn(0, max), 0)
+            }
+        }
+    }
+
     private fun stopMicInternal() {
         mic.stop()
         exitCommMode()
         updateSnapshot { it.copy(aecActive = false, nsActive = false) }
         if (running.get()) {
-            startFg(withMic = false)
+            startFg(withMic = false, withProjection = mediaStream.isActive())
         }
     }
 
@@ -773,18 +989,23 @@ class AudioBridgeService : Service() {
         runCatching { ws.send(json.toString()) }
     }
 
-    private fun startFg(withMic: Boolean) {
+    private fun startFg(withMic: Boolean, withProjection: Boolean = false) {
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val type = if (withMic && hasMicPermission()) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (withMic && hasMicPermission()) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            if (withProjection) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
             startForeground(NOTIF_ID, notif, type)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (withProjection) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            startForeground(NOTIF_ID, notif, type)
         } else {
             startForeground(NOTIF_ID, notif)
         }
@@ -820,8 +1041,13 @@ class AudioBridgeService : Service() {
         )
         val title = snap.nodeName.ifBlank { "Телефон (AudioBridge)" }
         val talkLabel = if (snap.micActive) "Стоп" else "Джарвис"
-        val contentText = if (snap.micActive && snap.aecActive) "${snap.statusText} · AEC" else snap.statusText
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val contentText = when {
+            snap.mediaStreamActive && snap.micActive -> "Трансляция + диалог"
+            snap.mediaStreamActive -> "Трансляция звука на колонку"
+            snap.micActive && snap.aecActive -> "${snap.statusText} · AEC"
+            else -> snap.statusText
+        }
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_output_cast)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -829,6 +1055,16 @@ class AudioBridgeService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
             .addAction(0, talkLabel, talkPi)
+        if (snap.mediaStreamActive) {
+            val stopStreamPi = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, AudioBridgeService::class.java).setAction(ACTION_STOP_MEDIA_STREAM),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Стоп звук", stopStreamPi)
+        }
+        return builder
             .addAction(0, "Отключить", stopPi)
             .build()
     }
@@ -860,6 +1096,10 @@ class AudioBridgeService : Service() {
         const val ACTION_TRIGGER = "com.yajarvis.launcher.action.BRIDGE_TRIGGER"
         const val ACTION_CANCEL = "com.yajarvis.launcher.action.BRIDGE_CANCEL"
         const val ACTION_CONFIG_CHANGED = "com.yajarvis.launcher.action.BRIDGE_CONFIG_CHANGED"
+        const val ACTION_START_MEDIA_STREAM = "com.yajarvis.launcher.action.BRIDGE_START_MEDIA_STREAM"
+        const val ACTION_STOP_MEDIA_STREAM = "com.yajarvis.launcher.action.BRIDGE_STOP_MEDIA_STREAM"
+        const val EXTRA_PROJECTION_CODE = "projection_code"
+        const val EXTRA_PROJECTION_DATA = "projection_data"
 
         private val _state = MutableStateFlow(AudioBridgeSnapshot())
         val state: StateFlow<AudioBridgeSnapshot> = _state.asStateFlow()
@@ -880,6 +1120,20 @@ class AudioBridgeService : Service() {
         fun trigger(context: Context) {
             val intent = Intent(context, AudioBridgeService::class.java).setAction(ACTION_TRIGGER)
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startMediaStream(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, AudioBridgeService::class.java)
+                .setAction(ACTION_START_MEDIA_STREAM)
+                .putExtra(EXTRA_PROJECTION_CODE, resultCode)
+                .putExtra(EXTRA_PROJECTION_DATA, data)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stopMediaStream(context: Context) {
+            if (!_state.value.running) return
+            val intent = Intent(context, AudioBridgeService::class.java).setAction(ACTION_STOP_MEDIA_STREAM)
+            context.startService(intent)
         }
 
         fun notifyConfigChanged(context: Context) {
@@ -907,12 +1161,15 @@ class AudioBridgeService : Service() {
                     if (!j.optBoolean("ok", false) || j.optString("plugin") != "audio-bridge") {
                         return@use null
                     }
+                    val mediaObj = j.optJSONObject("media_in")
                     AudioBridgeHealth(
                         host = cleanHost,
                         port = j.optInt("port", port),
                         version = j.optString("version", ""),
                         bridgeConnected = j.optBoolean("bridge_connected", false),
                         connectedNodes = j.optInt("connected_nodes", 0),
+                        allowMediaIn = j.optBoolean("allow_media_in", false),
+                        mediaInActive = mediaObj?.optBoolean("active", false) ?: false,
                     )
                 }
             }.getOrNull()

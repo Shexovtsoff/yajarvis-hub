@@ -83,6 +83,23 @@
             android:textSize="14sp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swBridgeMutePhone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:checked="true"
+            android:text="Тихий динамик при трансляции на колонку"
+            android:textColor="@color/yj_fg"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ставит громкость мультимедиа телефона в 0 на время трансляции и возвращает её при остановке. Кнопки громкости управляют колонкой."
+            android:textColor="@color/yj_fg3"
+            android:textSize="11.5sp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/swBridgeAec"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -166,6 +183,19 @@
             android:layout_marginTop="8dp"
             android:textColor="@color/yj_fg3"
             android:textSize="12sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBridgeStreamToggle"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Транслировать звук телефона на колонку"
+            android:textAllCaps="false"
+            android:textColor="@color/yj_fg"
+            app:icon="@drawable/ic_output_cast"
+            app:iconTint="@color/yj_fg"
+            app:strokeColor="@color/yj_line2" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBridgeProbe"

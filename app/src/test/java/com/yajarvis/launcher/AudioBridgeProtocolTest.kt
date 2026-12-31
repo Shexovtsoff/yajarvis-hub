@@ -66,6 +66,28 @@ class AudioBridgeProtocolTest {
     }
 
     @Test
+    fun packAndUnpackMediaInFrame() {
+        val pcm = ByteArray(3840) { (it and 0x7F).toByte() }
+        val packed = AudioBridgeProtocol.packFrame(
+            kind = AudioBridgeProtocol.KIND_MEDIA_IN,
+            flags = 0,
+            channels = 2,
+            rate = 48000,
+            seq = 123,
+            pcm = pcm,
+        )
+        assertEquals(AudioBridgeProtocol.HEADER_LEN + pcm.size, packed.size)
+        val frame = AudioBridgeProtocol.unpackFrame(packed)
+        assertNotNull(frame)
+        assertEquals(AudioBridgeProtocol.KIND_MEDIA_IN, frame!!.kind)
+        assertEquals(2, frame.channels)
+        assertEquals(48000, frame.rate)
+        assertEquals(123, frame.seq)
+        assertEquals(0L, frame.atUs)
+        assertArrayEquals(pcm, frame.pcm)
+    }
+
+    @Test
     fun routeFlagsMatchProtocol() {
         assertEquals(AudioBridgeProtocol.MIC_FLAG_SELF, AudioBridgeProtocol.routeFlagFor("self"))
         assertEquals(AudioBridgeProtocol.MIC_FLAG_STATION, AudioBridgeProtocol.routeFlagFor("station"))

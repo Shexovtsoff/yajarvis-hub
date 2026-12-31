@@ -205,12 +205,15 @@ class MediaPlaybackService : Service() {
         val apply = {
             val session = mediaSession
             if (session != null) {
+                val hasUi = hasActiveSpeakerUi()
+                val hwEnabled = SecretStore(this).hardwareVolumeEnabled
+                val streamActive = AudioBridgeService.state.value.mediaStreamActive
                 val wantRemote = shouldAttachServiceRemoteVolume(
-                    hasActiveUi = hasActiveSpeakerUi(),
+                    hasActiveUi = hasUi,
                     playing = lastSnapshot?.playing,
                     paused = lastSnapshot?.paused,
-                    hardwareVolumeEnabled = SecretStore(this).hardwareVolumeEnabled,
-                )
+                    hardwareVolumeEnabled = hwEnabled,
+                ) || (streamActive && !hasUi && hwEnabled)
                 if (wantRemote && !remoteVolumeAttached) {
                     session.setPlaybackToRemote(volumeProvider)
                     remoteVolumeAttached = true
@@ -663,6 +666,10 @@ class MediaPlaybackService : Service() {
         ): Boolean = hardwareVolumeEnabled && !hasActiveUi && playing == true && paused == false
 
         fun onHardwareVolumeSettingChanged() {
+            activeInstance?.syncRemoteVolumeAttachment(refreshAfterReattach = true)
+        }
+
+        fun onBridgeStreamStateChanged() {
             activeInstance?.syncRemoteVolumeAttachment(refreshAfterReattach = true)
         }
 

@@ -67,6 +67,10 @@ class SecretStore(context: Context) {
         get() = prefs.getBoolean(KEY_BRIDGE_SPEAKER_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_BRIDGE_SPEAKER_ENABLED, value).apply()
 
+    var bridgeMutePhoneOnStream: Boolean
+        get() = prefs.getBoolean(KEY_BRIDGE_MUTE_PHONE_ON_STREAM, true)
+        set(value) = prefs.edit().putBoolean(KEY_BRIDGE_MUTE_PHONE_ON_STREAM, value).apply()
+
     var bridgeAecEnabled: Boolean
         get() = prefs.getBoolean(KEY_BRIDGE_AEC_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_BRIDGE_AEC_ENABLED, value).apply()
@@ -192,6 +196,7 @@ class SecretStore(context: Context) {
         private const val KEY_BRIDGE_TOKEN = "bridge_token"
         private const val KEY_BRIDGE_REPLY_TARGET = "bridge_reply_target"
         private const val KEY_BRIDGE_SPEAKER_ENABLED = "bridge_speaker_enabled"
+        private const val KEY_BRIDGE_MUTE_PHONE_ON_STREAM = "bridge_mute_phone_on_stream"
         private const val KEY_BRIDGE_AEC_ENABLED = "bridge_aec_enabled"
         private const val KEY_BRIDGE_MEDIA_CONTROLS_ENABLED = "bridge_media_controls_enabled"
         private const val KEY_BRIDGE_NODE_NAME = "bridge_node_name"
