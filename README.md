@@ -1,7 +1,7 @@
 # YaJarvis Hub
 
 [![Release](https://img.shields.io/github/v/release/Shexovtsoff/yajarvis-hub)](https://github.com/Shexovtsoff/yajarvis-hub/releases/latest)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/oreo)
+[![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Android-приложение для управления умными колонками на ядре [YaJarvis](https://github.com/newfpv/YaJarvis): поиск устройств в домашней сети, мультирум и стереопары, единый плеер в шторке и виджетах, встроенная веб-панель (`WebView`), а также клиент виртуальной колонки и микрофона через плагин [AudioBridge](https://github.com/Shexovtsoff/yajarvis-plugin-audio-bridge).
@@ -20,7 +20,7 @@ Android-приложение для управления умными колон
 ## Установка
 
 1. Скачайте последний APK (`yajarvis-hub-v*.apk`) со страницы [Releases](https://github.com/Shexovtsoff/yajarvis-hub/releases/latest).
-2. Установите приложение на телефон (**Android 8.0 / API 26+**).
+2. Установите приложение на телефон (**Android 10 / API 29+**).
 3. При первом запуске YaJarvis Hub сам найдёт колонки в локальной сети.
 
 Обновления приложения проверяются автоматически при запуске и из **Настроек** со скачиванием и установкой APK.
@@ -45,6 +45,7 @@ Android-приложение для управления умными колон
 - Встроенные аппаратные **AEC / NS / AGC** и коммуникационный режим аудио для чистого захвата голоса.
 - **Компактный виджет «Джарвис»** на рабочий стол со всплывающим окном вызова и выбором маршрута ответа (`телефон` / `станция` / `оба` / `все`).
 - Автоматическое скрытие нижней карточки и блокировка виджета (**«Нет моста»**), если живой плагин AudioBridge не найден.
+- **Трансляция звука телефона на колонку (`AudioBridge v0.6.0+`)** — системный захват (`AudioPlaybackCapture`, 48 кГц стерео PCM) с авто-тишиной `STREAM_MUSIC`, управлением громкостью колонки кнопками телефона, белым списком без звонков/будильников/уведомлений и защитой от эхо-петли.
 - Стабильное удержание WebSocket-соединения при переходе из уведомления.
 
 ### Медиауведомление, виджет `4×1` и громкость
@@ -80,6 +81,7 @@ Android-приложение для управления умными колон
 │       │   ├── MediaPlaybackService.kt      # Единая MediaSession и медиауведомление
 │       │   ├── AudioBridgeService.kt        # WebSocket-клиент, /health, маршруты ответа
 │       │   ├── AudioBridgeAudio.kt          # Захват/воспроизведение PCM, AEC/NS/AGC
+│       │   ├── AudioBridgeMediaStream.kt    # Захват звука телефона (AudioPlaybackCapture, 48 кГц)
 │       │   ├── AudioBridgeProtocol.kt       # Формат сообщений и фреймов AudioBridge
 │       │   ├── JarvisDialogActivity.kt      # Всплывающее окно голосового вызова Джарвиса
 │       │   ├── JarvisVoiceWidgetProvider.kt # Виджет рабочего стола «Джарвис»
@@ -106,9 +108,9 @@ gradle assembleDebug --no-daemon
 
 ## Требования
 
-- Android **8.0 (API 26)** или новее.
+- Android **10 (API 29)** или новее.
 - Колонка с ядром [YaJarvis](https://github.com/newfpv/YaJarvis) в той же локальной сети.
-- Для функций виртуальной колонки и микрофона — плагин [AudioBridge](https://github.com/Shexovtsoff/yajarvis-plugin-audio-bridge) на колонке.
+- Для функций виртуальной колонки и микрофона — плагин [AudioBridge](https://github.com/Shexovtsoff/yajarvis-plugin-audio-bridge) на колонке (для трансляции звука телефона — `v0.6.0+` с включённым «Приём звука с клиентов»).
 
 ## Лицензия
 

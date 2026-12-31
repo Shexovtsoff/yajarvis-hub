@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.yajarvis.launcher"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 34
         versionCode = 8
         versionName = "0.2.1"
